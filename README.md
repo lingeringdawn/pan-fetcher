@@ -99,6 +99,8 @@
 | `task.submitted` | 离线任务已提交 |
 | `task.failed` | 离线任务失败 |
 | `rss.found` | 订阅发现新资源 |
+| `sub.failed` | 订阅执行失败（同一轮连续失败只推一次） |
+| `sub.recovered` | 订阅从失败中恢复 |
 | `update.available` | 发现新版本 |
 | `server.started` | 服务已启动 |
 | `log` | 运行日志（每秒一条，限流） |
@@ -355,7 +357,7 @@ Every destination lives in **one list** in Settings; each entry subscribes to ev
 | **Generic webhook** | POSTs the event as JSON, signed with **HMAC-SHA256** when a secret is set |
 | **WeCom bot** | Sends WeChat Work's markdown format |
 
-Subscribable events: `task.submitted`, `task.failed`, `rss.found`, `update.available`, `server.started`, `log` (throttled to one per second).
+Subscribable events: `task.submitted`, `task.failed`, `rss.found`, `sub.failed`, `sub.recovered`, `update.available`, `server.started`, `log` (throttled to one per second). `sub.failed` is sent once per failure streak; `sub.recovered` is sent when that subscription succeeds again.
 
 Request format:
 

@@ -662,6 +662,34 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
 
     {{if or (eq .Page "home") (eq .Page "")}}
     <!-- dashboard -->
+    <!-- Runtime issues: unresolved problems (failed subscriptions, expired 115
+         login, dead upstream indexer, rejected notifications) surfaced here so
+         they are visible without reading the log. Each can be dismissed; a
+         problem that is still happening is raised again on the next failure. -->
+    {{if .Issues}}
+    <div class="card panel" id="runtime-issues" style="margin-bottom:16px;border-left:4px solid var(--danger);">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+        <h3 style="margin:0;">{{ico "warning"}} {{index .T "issue_panel_title"}} ({{len .Issues}})</h3>
+        <form method="post" action="/issues/dismiss" style="margin:0;">
+          <input type="hidden" name="all" value="1">
+          <button type="submit" style="margin:0;padding:3px 10px;font-size:12px;background:var(--bg);border:1px solid var(--line);">{{index .T "issue_panel_clear_all"}}</button>
+        </form>
+      </div>
+      {{range .Issues}}
+      <div class="runtime-issue" data-key="{{.Key}}" style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;padding:8px 0;border-bottom:1px solid var(--line);">
+        <div style="min-width:0;flex:1;">
+          <div class="issue-title" style="font-size:13px;font-weight:600;{{if eq .Severity "error"}}color:var(--danger);{{else}}color:var(--warn);{{end}}">{{.Title}}</div>
+          {{if .Detail}}<div style="font-size:12px;color:var(--muted);word-break:break-all;white-space:pre-wrap;margin-top:2px;">{{.Detail}}</div>{{end}}
+          <div style="font-size:11px;color:var(--muted);margin-top:2px;">{{printf (index $.T "issue_panel_times") .Count .LastSeenText}}</div>
+        </div>
+        <form method="post" action="/issues/dismiss" style="margin:0;">
+          <input type="hidden" name="key" value="{{.Key}}">
+          <button type="submit" style="margin:0;padding:2px 8px;font-size:11px;background:var(--bg);border:1px solid var(--line);color:var(--muted);">{{index $.T "issue_panel_dismiss"}}</button>
+        </form>
+      </div>
+      {{end}}
+    </div>
+    {{end}}
     <div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:12px;">
       <div class="card" style="text-align:center;">
         <div style="font-size:32px;font-weight:700;color:var(--accent);">{{.DashStats.TotalTasks}}</div>
@@ -2206,14 +2234,24 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
       <h2>{{index .T "indexer_list"}} ({{len .IndexerList}})</h2>
       {{if .IndexerList}}
       <table class="tbl" id="idx-active">
-        <thead><tr><th>{{index .T "name"}}</th><th>{{index .T "sub_type"}}</th><th>{{index .T "jk_id"}}</th><th>{{index .T "idx_lang"}}</th><th></th></tr></thead>
+        <thead><tr><th>{{index .T "name"}}</th><th>{{index .T "sub_type"}}</th><th>{{index .T "jk_id"}}</th><th>{{index .T "idx_lang"}}</th><th>{{index .T "idx_status"}}</th><th></th></tr></thead>
         <tbody>
         {{range .IndexerList}}<tr id="row-{{.ID}}">
           <td>{{if .SiteLink}}<a href="{{.SiteLink}}" target="_blank">{{.Name}}</a>{{else}}<strong>{{.Name}}</strong>{{end}}</td>
           <td class="muted">{{.Type}}</td>
           <td class="muted" style="font-size:11px;">{{.ID}}</td>
           <td class="muted">{{.Language}}</td>
+          <td id="idx-health-{{.ID}}" style="font-size:11px;white-space:nowrap;">
+            {{if eq .Status "ok"}}<span style="color:var(--accent-2);font-weight:600;">{{index $.T "idx_status_ok"}}</span>
+            {{else if eq .Status "slow"}}<span style="color:var(--warn);font-weight:600;">{{index $.T "idx_status_slow"}}</span>
+            {{else if eq .Status "failed"}}<span style="color:var(--danger);font-weight:600;" title="{{.LastError}}">{{index $.T "idx_status_failed"}}</span>
+            {{else}}<span style="color:var(--muted);">{{index $.T "idx_status_unknown"}}</span>{{end}}
+            {{if .LastTest}}<span class="muted"> · {{.LastTest}}</span>{{end}}
+            {{if and .LastLatencyMs (ne .Status "failed")}}<span class="muted"> · {{.LastLatencyMs}} ms</span>{{end}}
+            {{if eq .Status "failed"}}<div style="font-size:10px;color:var(--muted);max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="{{.LastError}}">{{.LastError}}</div>{{end}}
+          </td>
           <td style="white-space:nowrap;">
+            <button onclick="jkTestIndexer('{{.ID}}',this)" style="padding:2px 6px;font-size:11px;margin:0;margin-right:2px;background:var(--accent-2);" title="{{index $.T "idx_test_btn"}}">{{index $.T "idx_test_btn"}}</button>
             <button onclick="jkDeactivate('{{.ID}}')" style="padding:2px 6px;font-size:11px;margin:0;background:var(--danger);" title="{{index $.T "remove"}}">−</button>
           </td>
         </tr>{{end}}
@@ -2234,6 +2272,15 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
     </div>
 
     <script>
+      async function jkTestIndexer(id, btn){
+        if(btn){btn.disabled=true;btn.textContent='{{index .T "idx_testing"}}';}
+        try{
+          var r=await apiPost('jk_test',{id:id});
+          if(r.ok){location.reload();return;}
+          alertModal(r.msg||'{{index .T "add_failed"}}');
+        }catch(e){alertModal(e.message);}
+        if(btn){btn.disabled=false;}
+      }
       async function apiPost(action, fields){
         let form=new URLSearchParams();
         form.set('action',action);

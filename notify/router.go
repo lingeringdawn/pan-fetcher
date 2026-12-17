@@ -60,6 +60,32 @@ func getRouter() *Router {
 	return router
 }
 
+// deliveryObserver is told about every channel delivery result.
+//
+// It is an observer only: it must not block and must not alter routing. The
+// server uses it to turn channel failures into dashboard issues and clear them
+// again on the next successful delivery.
+var (
+	deliveryObserverMu sync.RWMutex
+	deliveryObserver   func(channel string, event EventType, err error)
+)
+
+// SetDeliveryObserver registers the delivery observer. Passing nil removes it.
+func SetDeliveryObserver(fn func(channel string, event EventType, err error)) {
+	deliveryObserverMu.Lock()
+	deliveryObserver = fn
+	deliveryObserverMu.Unlock()
+}
+
+func reportDelivery(channel string, ev EventType, err error) {
+	deliveryObserverMu.RLock()
+	fn := deliveryObserver
+	deliveryObserverMu.RUnlock()
+	if fn != nil {
+		fn(channel, ev, err)
+	}
+}
+
 // run drains the queue, delivering each event to every interested channel.
 func (r *Router) run() {
 	for ev := range r.queue {
@@ -73,7 +99,10 @@ func (r *Router) run() {
 			}
 			if err := c.Send(ev); err != nil {
 				log.Printf("[notify] %s 发送失败 (%s): %v", c.Name(), ev.Type, err)
+				reportDelivery(c.Name(), ev.Type, err)
+				continue
 			}
+			reportDelivery(c.Name(), ev.Type, nil)
 		}
 	}
 }

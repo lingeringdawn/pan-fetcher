@@ -45,6 +45,12 @@ type IndexerInfo struct {
 	LastError string `json:"last_error,omitempty"`
 	LastTest  string `json:"last_test,omitempty"`
 	Source    string `json:"source,omitempty"` // "local" or "jackett"
+
+	// Passive upstream status from the last query made against this indexer
+	// (search, subscription feed or the manual test button).
+	Status        string `json:"status,omitempty"` // ok / slow / failed / unknown
+	LastSuccess   string `json:"last_success,omitempty"`
+	LastLatencyMs int64  `json:"last_latency_ms,omitempty"`
 }
 
 // SearchAllErrors bundles search results with any per-source error messages.

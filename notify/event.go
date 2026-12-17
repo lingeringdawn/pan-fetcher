@@ -31,6 +31,11 @@ const (
 	EventTaskFailed EventType = "task.failed"
 	// EventRSSFound fires when a subscription run finds new resources.
 	EventRSSFound EventType = "rss.found"
+	// EventSubFailed fires once when a subscription starts failing. Scheduled
+	// retries of the same failure streak do not repeat it.
+	EventSubFailed EventType = "sub.failed"
+	// EventSubRecovered fires when a subscription that had been failing succeeds.
+	EventSubRecovered EventType = "sub.recovered"
 	// EventServerStarted fires once the web server is listening.
 	EventServerStarted EventType = "server.started"
 	// EventUpdateAvailable fires when a newer release is published.
@@ -48,6 +53,8 @@ func AllEventTypes() []EventType {
 		EventTaskSubmitted,
 		EventTaskFailed,
 		EventRSSFound,
+		EventSubFailed,
+		EventSubRecovered,
 		EventUpdateAvailable,
 		EventServerStarted,
 		EventLog,

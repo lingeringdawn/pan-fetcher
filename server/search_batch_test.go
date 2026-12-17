@@ -92,8 +92,17 @@ func TestDynamicRowsCarryCheckbox(t *testing.T) {
 // the only separator that cannot appear inside one.
 func TestBatchSubmitUsesNewline(t *testing.T) {
 	src := readSource(t, templateSourceFile)
-	if !strings.Contains(src, `pendingMagnets.join('\n')`) {
-		t.Error("bulk submit should join magnets with newlines")
+	// The batch payload was renamed from pendingMagnets to tasks/titles when
+	// titles started travelling with the magnets; this assertion kept looking
+	// for the old variable and failed ever since.
+	for _, want := range []string{
+		`var tasks=pendingItems.map(function(x){return x.magnet;});`,
+		`tasks.join('\n')`,
+		`titles.join('\n')`,
+	} {
+		if !strings.Contains(src, want) {
+			t.Errorf("bulk submit should still join the batch with newlines: missing %q", want)
+		}
 	}
 }
 

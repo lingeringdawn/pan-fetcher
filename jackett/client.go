@@ -415,8 +415,26 @@ func ListAllIndexers(cfg Config) ([]IndexerInfo, error) {
 // panel's "next page" control advances by this same amount.
 const SearchLimit = 100
 
+// Search queries every configured indexer through Jackett's aggregate endpoint.
 func Search(cfg Config, query string, categories []int, offset int) ([]Result, error) {
-	u, err := url.Parse(strings.TrimRight(cfg.URL, "/") + "/api/v2.0/indexers/all/results/torznab/api")
+	return searchTorznab(cfg, "all", query, categories, offset)
+}
+
+// SearchIndexer queries one indexer's own Torznab endpoint.
+//
+// The aggregate endpoint waits for every configured indexer, so one slow upstream
+// holds up a search that only cares about another indexer. Calling the chosen
+// indexer directly avoids that wait.
+func SearchIndexer(cfg Config, indexerID, query string, categories []int, offset int) ([]Result, error) {
+	id := strings.TrimSpace(indexerID)
+	if id == "" {
+		return nil, fmt.Errorf("indexer id is empty")
+	}
+	return searchTorznab(cfg, url.PathEscape(id), query, categories, offset)
+}
+
+func searchTorznab(cfg Config, indexerPath, query string, categories []int, offset int) ([]Result, error) {
+	u, err := url.Parse(strings.TrimRight(cfg.URL, "/") + "/api/v2.0/indexers/" + indexerPath + "/results/torznab/api")
 	if err != nil {
 		return nil, fmt.Errorf("jackett url: %w", err)
 	}

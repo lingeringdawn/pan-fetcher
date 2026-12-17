@@ -178,6 +178,10 @@ type dashboardData struct {
 	JackettLibrary []jackett.IndexerInfo
 	DedupEntries   []dedupEntry
 	DashStats       dashStats
+	// Issues are the unresolved runtime problems shown at the top of the
+	// dashboard (subscription failures, expired login, unreachable upstreams,
+	// rejected notifications). Persisted in issues.json.
+	Issues               []issueView
 	HasAgent        bool
 	HasPassword     bool
 	NotifyLog       bool
@@ -296,6 +300,13 @@ type searchContext struct {
 var dataDir = "."
 
 var dedupCachePath = "dedup-cache.json"
+
+// Sidecar files for the dashboard's runtime-issues panel and the indexer
+// status column. Re-resolved in InitDataDir like dedupCachePath.
+var (
+	issuesPath        = "issues.json"
+	indexerHealthPath = "indexer-health.json"
+)
 
 // ---------- dedup + torrent URL cache (unified) ----------
 
@@ -1301,6 +1312,23 @@ func (s *Server) Start(ctx context.Context) error {
 	notify.SetDataDir(dataDir)
 	notify.LoadRecentItems()
 
+	// Runtime issues and indexer health survive restarts: the problems they
+	// report (dead upstream, expired login, rejecting webhook) outlive a process.
+	runtimeIssues.SetPath(issuesPath)
+	runtimeIssues.Load()
+	indexerHealth.SetPath(indexerHealthPath)
+	indexerHealth.Load()
+	// Delivery failures from the notify router become dashboard issues; a later
+	// successful delivery to the same channel clears them again.
+	notify.SetDeliveryObserver(func(channel string, event notify.EventType, err error) {
+		key := "notify:" + channel
+		if err != nil {
+			runtimeIssues.Raise(key, IssueWarning, "notify", channel, string(event)+": "+err.Error())
+			return
+		}
+		runtimeIssues.Resolve(key)
+	})
+
 	// Populate task count cache asynchronously (don't block startup)
 	go func() {
 		if s.Agent != nil {
@@ -1431,7 +1459,9 @@ var (
 // releases twice.
 func (s *Server) runSubscription(subKey, feedURL, cid, savepath, filter string) (int, error) {
 	if s.Agent == nil {
-		return 0, errors.New("115 未登录")
+		err := errors.New("115 未登录")
+		s.recordSubscriptionFailure(subKey, err)
+		return 0, err
 	}
 
 	subsRunMu.Lock()
@@ -1467,7 +1497,49 @@ func (s *Server) runSubscription(subKey, feedURL, cid, savepath, filter string) 
 		notify.RecordItems(subKey, names)
 		notify.DispatchEvent(notify.RSSFoundEvent(subKey, newItems, names), true)
 	}
-	return newItems, err
+	if err != nil {
+		s.recordSubscriptionFailure(subKey, err)
+		return newItems, err
+	}
+	// Recovered: an issue existed before this run, so the transition was
+	// failure → success and subscribers are told once.
+	if runtimeIssues.Resolve("sub:" + subKey) {
+		notify.DispatchEvent(notify.SubRecoveredEvent(subKey), true)
+	}
+	if newItems > 0 {
+		// A successful submission proves the 115 session is usable again.
+		runtimeIssues.Resolve("auth:115")
+	}
+	return newItems, nil
+}
+
+// recordSubscriptionFailure records a failed subscription run.
+//
+// The notification is sent only on the transition into failure: Raise returns
+// true for a new entry only, so the 5/10/20/40-minute retries of the same
+// failure do not turn into a stream of messages. The matching recovery event is
+// sent from runSubscription when the entry is resolved by a later success.
+func (s *Server) recordSubscriptionFailure(subKey string, err error) {
+	if err == nil {
+		return
+	}
+	if runtimeIssues.Raise("sub:"+subKey, IssueError, "sub", subKey, err.Error()) {
+		notify.DispatchEvent(notify.SubFailedEvent(subKey, err.Error()), true)
+	}
+	if isP115AuthError(err) {
+		runtimeIssues.Raise("auth:115", IssueError, "auth", "", err.Error())
+	}
+}
+
+// isP115AuthError reports whether err means the 115 session must be restored.
+func isP115AuthError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "115 未登录") ||
+		strings.Contains(msg, "115 授权失败") ||
+		strings.Contains(msg, "登录已失效")
 }
 
 // retryBackoff returns how long to wait before retrying a failed subscription.
@@ -1516,9 +1588,11 @@ func (s *Server) autoRunSubscriptions() {
 			// A broken or unreadable file is not the same as having no
 			// subscriptions, and must not be reported as one.
 			log.Printf("[auto-sub] 订阅配置读取失败: %v", err)
+			runtimeIssues.Raise("config:rss", IssueError, "config", "", err.Error())
 			time.Sleep(time.Minute)
 			continue
 		}
+		runtimeIssues.Resolve("config:rss")
 
 		now := time.Now()
 		var due []rssFeedEntry
@@ -1649,6 +1723,7 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/settings/test115", s.authCheck(s.handleTest115))
 	mux.HandleFunc("/settings/test-jackett", s.authCheck(s.handleTestJackett))
 	mux.HandleFunc("/api/webhooks", s.authCheck(s.handleWebhooks))
+	mux.HandleFunc("/issues/dismiss", s.authCheck(s.handleDismissIssue))
 	mux.HandleFunc("/settings/restart", s.authCheck(s.handleRestart))
 	mux.HandleFunc("/settings/check-update", s.authCheck(s.handleCheckUpdate))
 	mux.HandleFunc("/settings/update", s.authCheck(s.handleDoUpdate))
@@ -1732,40 +1807,50 @@ func (s *Server) handleRssSearch(w http.ResponseWriter, r *http.Request) {
 	}
 
 	se := indexer.SearchAllErrors{Errors: make(map[string]string)}
-	jr, err := jackett.Search(s.jackettConfig(), q, nil, 0)
-	if err != nil {
-		log.Printf("[rss] Jackett search error: %v", err)
-		se.Errors["jackett"] = err.Error()
-	} else {
-		for _, r := range jr {
-			trackerLower := strings.ToLower(r.Tracker)
-			// With no explicit selection, restrict to activated indexers.
-			if len(selectedLower) == 0 {
-				if !jackettActiveSet[trackerLower] {
-					continue
-				}
-			} else if !selectedLower[trackerLower] {
+	// With an explicit selection, query just those indexers: the aggregate
+	// endpoint waits for every configured indexer, so asking for acgrip alone
+	// used to block on mikan's 40s timeout. No selection keeps the aggregate
+	// search filtered to the activated set, as before.
+	outcome := s.searchJackettSelected(indexers, q, 0)
+	for id, msg := range outcome.Errors {
+		log.Printf("[rss] Jackett search error (%s): %s", id, msg)
+		se.Errors[id] = msg
+	}
+	// If every requested indexer failed, say so with an error response. Writing
+	// an empty feed instead would make the subscription look like a quiet success
+	// ("no items") while every source was unreachable.
+	if outcome.Succeeded == 0 && len(outcome.Errors) > 0 {
+		http.Error(w, "jackett search failed: "+strings.Join(errorMessages(outcome.Errors), "; "), http.StatusBadGateway)
+		return
+	}
+	for _, r := range outcome.Results {
+		trackerLower := strings.ToLower(r.Tracker)
+		// With no explicit selection, restrict to activated indexers.
+		if len(selectedLower) == 0 {
+			if !jackettActiveSet[trackerLower] {
 				continue
 			}
-			var pubDate time.Time
-			if r.PublishDate != "" {
-				pubDate, _ = time.Parse(time.RFC1123Z, r.PublishDate)
-				if pubDate.IsZero() {
-					pubDate, _ = time.Parse(time.RFC1123, r.PublishDate)
-				}
-			}
-			se.Results = append(se.Results, indexer.SearchResult{
-				Title:       r.Title,
-				MagnetURL:   r.MagnetURI,
-				PageURL:     r.Link,
-				Size:        r.Size,
-				Seeders:     r.Seeders,
-				Leechers:    r.Peers,
-				IndexerID:   r.Tracker,
-				IndexerName: r.TrackerName,
-				PublishDate: pubDate,
-			})
+		} else if !selectedLower[trackerLower] {
+			continue
 		}
+		var pubDate time.Time
+		if r.PublishDate != "" {
+			pubDate, _ = time.Parse(time.RFC1123Z, r.PublishDate)
+			if pubDate.IsZero() {
+				pubDate, _ = time.Parse(time.RFC1123, r.PublishDate)
+			}
+		}
+		se.Results = append(se.Results, indexer.SearchResult{
+			Title:       r.Title,
+			MagnetURL:   r.MagnetURI,
+			PageURL:     r.Link,
+			Size:        r.Size,
+			Seeders:     r.Seeders,
+			Leechers:    r.Peers,
+			IndexerID:   r.Tracker,
+			IndexerName: r.TrackerName,
+			PublishDate: pubDate,
+		})
 	}
 
 	// Dedup (same as search)
@@ -1865,6 +1950,24 @@ func xmlEscape(s string) string {
 	return buf.String()
 }
 
+// handleDismissIssue removes one runtime issue (or all) from the dashboard.
+//
+// Dismissal is manual because the problem's own success signal may never arrive
+// (a channel that was deleted after it started failing, for example). An issue
+// that is still occurring is raised again on the next failure.
+func (s *Server) handleDismissIssue(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if r.FormValue("all") != "" {
+		runtimeIssues.Clear()
+	} else if key := strings.TrimSpace(r.FormValue("key")); key != "" {
+		runtimeIssues.Dismiss(key)
+	}
+	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
 func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
@@ -1874,6 +1977,7 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 	data.Page = "home"
 	data.HasAgent = s.Agent != nil
 	data.HasPassword = webPassword != ""
+	data.Issues = issueViews(data.Lang, s.loadWebSettings().Timezone)
 
 	// Dashboard stats: only compute cheap in-memory counters.
 	// Heavy API calls (ListTasks, readRssFeeds from disk) are skipped;
@@ -1941,10 +2045,14 @@ func (s *Server) handleAddTask(w http.ResponseWriter, r *http.Request) {
 	err = s.Agent.AddMagnetTask(task.Tasks, task.Cid, task.SavePath)
 	if err != nil {
 		log.Printf("[task] web submit failed: %v", err)
+		if isP115AuthError(err) {
+			runtimeIssues.Raise("auth:115", IssueError, "auth", "", err.Error())
+		}
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]interface{}{"status": "error", "message": err.Error()})
 		return
 	}
+	runtimeIssues.Resolve("auth:115")
 	log.Printf("[task] web submitted %d tasks, cid=%s", len(task.Tasks), task.Cid)
 	// Display names, in order of preference: the title the caller supplied, the
 	// magnet's dn=, then the download link's file= parameter. The last one matters
@@ -3569,6 +3677,10 @@ func eventTypeLabel(lang string, t notify.EventType) string {
 		return tr(lang, "event_task_failed")
 	case notify.EventRSSFound:
 		return tr(lang, "event_rss_found")
+	case notify.EventSubFailed:
+		return tr(lang, "event_sub_failed")
+	case notify.EventSubRecovered:
+		return tr(lang, "event_sub_recovered")
 	case notify.EventUpdateAvailable:
 		return tr(lang, "event_update_available")
 	case notify.EventServerStarted:
@@ -3702,9 +3814,13 @@ func (s *Server) handleTest115(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.Agent.TestConnection(); err != nil {
+		if isP115AuthError(err) {
+			runtimeIssues.Raise("auth:115", IssueError, "auth", "", err.Error())
+		}
 		json.NewEncoder(w).Encode(map[string]interface{}{"ok": false, "msg": err.Error()})
 		return
 	}
+	runtimeIssues.Resolve("auth:115")
 	fmt.Fprintf(w, `{"ok":true,"msg":"%s"}`, tr(s.langFromAgent(), "conn_ok"))
 }
 
@@ -4167,51 +4283,50 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
-		// Query Jackett once and filter its results locally. Jackett returns
-		// results from every configured indexer, so per-indexer selection is
-		// applied here rather than by issuing one request per indexer.
-		jc := s.jackettConfig()
-		jackettResults, jerr := jackett.Search(jc, q, nil, 0)
-
+		// A selection queries the chosen indexers directly and in parallel. The
+		// aggregate endpoint waits for every configured indexer, so mikan's slow
+		// upstream used to stall a search that only wanted acgrip. Without a
+		// selection the aggregate result is filtered to the activated set, as
+		// before.
 		se := indexer.SearchAllErrors{Errors: make(map[string]string)}
-		if jerr != nil {
-			se.Errors["jackett"] = jerr.Error()
-		} else {
-			selectedLower := make(map[string]bool, len(selectedIDs))
-			for _, id := range selectedIDs {
-				selectedLower[strings.ToLower(id)] = true
-			}
-			for _, r := range jackettResults {
-				trackerLower := strings.ToLower(r.Tracker)
-				// With no explicit selection, only activated indexers are used.
-				if len(selectedLower) == 0 {
-					if !jackettActiveSet[trackerLower] {
-						continue
-					}
-				} else if !selectedLower[trackerLower] {
+		outcome := s.searchJackettSelected(selectedIDs, q, 0)
+		for id, msg := range outcome.Errors {
+			se.Errors[id] = msg
+		}
+		selectedLower := make(map[string]bool, len(selectedIDs))
+		for _, id := range selectedIDs {
+			selectedLower[strings.ToLower(id)] = true
+		}
+		for _, r := range outcome.Results {
+			trackerLower := strings.ToLower(r.Tracker)
+			// With no explicit selection, only activated indexers are used.
+			if len(selectedLower) == 0 {
+				if !jackettActiveSet[trackerLower] {
 					continue
 				}
-				var pubDate time.Time
-				if r.PublishDate != "" {
-					pubDate, _ = time.Parse(time.RFC1123Z, r.PublishDate)
-					if pubDate.IsZero() {
-						pubDate, _ = time.Parse(time.RFC1123, r.PublishDate)
-					}
-				}
-				se.Results = append(se.Results, indexer.SearchResult{
-					Title:       r.Title,
-					MagnetURL:   r.MagnetURI,
-					PageURL:     r.Link,
-					Size:        r.Size,
-					SizeFmt:     formatSize(r.Size),
-					DateFmt:     formatJackettDate(r.PublishDate),
-					Seeders:     r.Seeders,
-					Leechers:    r.Peers,
-					IndexerID:   r.Tracker,
-					IndexerName: r.TrackerName,
-					PublishDate: pubDate,
-				})
+			} else if !selectedLower[trackerLower] {
+				continue
 			}
+			var pubDate time.Time
+			if r.PublishDate != "" {
+				pubDate, _ = time.Parse(time.RFC1123Z, r.PublishDate)
+				if pubDate.IsZero() {
+					pubDate, _ = time.Parse(time.RFC1123, r.PublishDate)
+				}
+			}
+			se.Results = append(se.Results, indexer.SearchResult{
+				Title:       r.Title,
+				MagnetURL:   r.MagnetURI,
+				PageURL:     r.Link,
+				Size:        r.Size,
+				SizeFmt:     formatSize(r.Size),
+				DateFmt:     formatJackettDate(r.PublishDate),
+				Seeders:     r.Seeders,
+				Leechers:    r.Peers,
+				IndexerID:   r.Tracker,
+				IndexerName: r.TrackerName,
+				PublishDate: pubDate,
+			})
 		}
 		data.SearchQuery = q
 		data.SearchKeyword = keyword
@@ -4415,14 +4530,16 @@ func (s *Server) searchNextPage(ctx searchContext) []indexer.SearchResult {
 	const jackettPageSize = jackett.SearchLimit
 	offset := (ctx.NextPage - 1) * jackettPageSize
 
-	jr, err := jackett.Search(s.jackettConfig(), ctx.Query, nil, offset)
-	if err != nil {
-		log.Printf("[search] page %d Jackett error: %v", ctx.NextPage, err)
+	outcome := s.searchJackettSelected(ctx.Indexers, ctx.Query, offset)
+	for id, msg := range outcome.Errors {
+		log.Printf("[search] page %d Jackett error (%s): %s", ctx.NextPage, id, msg)
+	}
+	if outcome.Succeeded == 0 && len(outcome.Errors) > 0 {
 		return nil
 	}
 
-	all := make([]indexer.SearchResult, 0, len(jr))
-	for _, r := range jr {
+	all := make([]indexer.SearchResult, 0, len(outcome.Results))
+	for _, r := range outcome.Results {
 		trackerLower := strings.ToLower(r.Tracker)
 		if len(selectedLower) == 0 {
 			if !jackettActiveSet[trackerLower] {
@@ -4516,6 +4633,9 @@ func (s *Server) handleIndexers(w http.ResponseWriter, r *http.Request) {
 			s.saveJackettEnabled()
 			s.jackettActiveMu.Unlock()
 			log.Printf("[jackett] all indexers deactivated")
+		case "jk_test":
+			s.handleJKTestIndexer(w, r, id)
+			return
 		}
 		if r.Header.Get("X-Requested-With") == "XMLHttpRequest" {
 			w.Header().Set("Content-Type", "application/json")
@@ -4555,7 +4675,41 @@ func (s *Server) handleIndexers(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	s.jackettActiveMu.Unlock()
+	for i := range data.IndexerList {
+		fillIndexerHealth(&data.IndexerList[i])
+	}
 	dashboardTemplate.Execute(w, data)
+}
+
+// handleJKTestIndexer actively probes one indexer for the "test" button.
+//
+// It sends a real search request to the indexer's own Torznab endpoint, because
+// that is the path subscriptions use; a caps call would be answered by Jackett
+// without ever touching the upstream. The outcome goes through the same passive
+// stats the search path records, so the row and the runtime-issue list update
+// exactly as they would after an ordinary search.
+func (s *Server) handleJKTestIndexer(w http.ResponseWriter, r *http.Request, id string) {
+	w.Header().Set("Content-Type", "application/json")
+	id = strings.TrimSpace(strings.TrimPrefix(id, "jackett:"))
+	if id == "" {
+		json.NewEncoder(w).Encode(map[string]interface{}{"ok": false, "msg": "missing id"})
+		return
+	}
+	start := time.Now()
+	_, err := jackett.SearchIndexer(s.jackettConfig(), id, "", nil, 0)
+	latency := time.Since(start)
+	recordIndexerOutcome(id, latency, err)
+	st, _ := indexerHealth.Get(id)
+	resp := map[string]interface{}{
+		"ok":         err == nil,
+		"status":     indexerStatusOf(st),
+		"latency_ms": latency.Milliseconds(),
+		"last_test":  st.LastAttempt.Format("01-02 15:04"),
+	}
+	if err != nil {
+		resp["msg"] = err.Error()
+	}
+	json.NewEncoder(w).Encode(resp)
 }
 
 func (s *Server) handleJackettList(w http.ResponseWriter, r *http.Request) {
@@ -5200,6 +5354,8 @@ func InitDataDir(dbPath string) string {
 	dedupCachePath = resolveDataFile("dedup-cache.json")
 	rssJsonPath = resolveDataFile("rss.json")
 	searchCacheFile = resolveDataFile("search-cache.json")
+	issuesPath = resolveDataFile("issues.json")
+	indexerHealthPath = resolveDataFile("indexer-health.json")
 	return dataDir
 }
 

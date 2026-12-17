@@ -328,6 +328,36 @@ func RSSFoundEvent(subName string, count int, names []string) Event {
 		})
 }
 
+// SubFailed formats a message for a subscription run that failed.
+//
+// The detail is clipped: a failure can carry a long URL, and the channel limits
+// apply to the whole markdown body.
+func SubFailed(subName, detail string) string {
+	return fmt.Sprintf("## 订阅执行失败\n> **订阅**: %s\n> **错误**: %s\n> **时间**: %s",
+		subName, clipRunes(detail, 500), now().Format("15:04:05"))
+}
+
+// SubFailedEvent builds the event for the first failure of a streak.
+func SubFailedEvent(subName, detail string) Event {
+	return EventFromData(EventSubFailed, "订阅执行失败", SubFailed(subName, detail),
+		map[string]interface{}{
+			"sub":   subName,
+			"error": detail,
+		})
+}
+
+// SubRecovered formats a message for a subscription that works again.
+func SubRecovered(subName string) string {
+	return fmt.Sprintf("## 订阅已恢复\n> **订阅**: %s\n> **时间**: %s",
+		subName, now().Format("15:04:05"))
+}
+
+// SubRecoveredEvent builds the event for a subscription recovering from failure.
+func SubRecoveredEvent(subName string) Event {
+	return EventFromData(EventSubRecovered, "订阅已恢复", SubRecovered(subName),
+		map[string]interface{}{"sub": subName})
+}
+
 // ServerStarted formats a startup message.
 func ServerStarted(port int) string {
 	return fmt.Sprintf(`## pan-fetcher 已启动
