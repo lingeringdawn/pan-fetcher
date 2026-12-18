@@ -15,6 +15,15 @@ gh workflow run release.yml -f promote=vX.Y.Z
 
 预览版不参与 `/releases/latest`，因此面板的检查更新与无人值守的 `docker pull` 都不会拿到未验证的构建。
 
+## v2.0.39
+
+### 修复
+- **聚合搜索选完过滤值再点「+ RSS」，带空格的标签条件会丢，RSS 地址里只剩 group / language 等**。搜索页的过滤标签来自标题方括号里的原始内容，例如 `WebRip 1080p HEVC-10bit AAC` 本身就带空格。过滤后重建芯片栏时，keyword 按空格切开，整段标签无法与任何一个 token 匹配，选中态就丢了；再点「+ RSS」，`buildGroupKeyword()` 拼出的地址自然只剩没有被切开的那几个条件。
+
+  现在 keyword 中带空格的值会用双引号包住，例如 `source:"WebRip 1080p HEVC-10bit AAC"`；前端拆分 keyword、后端搜索过滤与订阅匹配都用同一套引号感知的解析，重建芯片、再次搜索、生成 RSS 地址和订阅执行都不会再丢条件。旧的未加引号写法保持兼容。
+
+- **过滤结果为空时页面还显示上一次的旧结果**。芯片过滤返回 0 条时 `filterByChips` 直接 return，表格、总数和分页都停在过滤前，看起来像过滤没生效。现在会清空表格并显示「没有找到结果」，总数与分页同步归零。
+
 ## v2.0.38
 
 ### 新增

@@ -1208,8 +1208,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
     <script>
     document.getElementById('search-form').addEventListener('submit',function(e){
       var kw=document.getElementById('search-keyword'),bar=document.getElementById('group-chip-bar');
-      if(kw&&bar){var grp={};bar.querySelectorAll('span[data-cat]').forEach(function(c){if(c.style.background==='var(--accent)'||c.style.background==='rgb(59,130,246)'){var t=c.getAttribute('data-filter');var g=c.getAttribute('data-cat');if(t&&g){if(!grp[g])grp[g]=[];if(grp[g].indexOf(t)===-1)grp[g].push(t);}}});
-      var parts=[];for(var g in grp){parts.push(g+':'+grp[g].join('|'));}if(parts.length)kw.value=parts.join(' ');else kw.value='';}
+      if(kw&&bar){kw.value=buildGroupKeyword();}
       // Compare non-keyword params: if unchanged, filter from cache instead of full search
       var form=document.getElementById('search-form');var fd=new FormData(form);fd.delete('keyword');
       var curParams=new URLSearchParams(fd).toString();
@@ -1253,10 +1252,33 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
       var all=bar.querySelector('span[data-filter=""]');if(all){all.style.background=activeRSSFilters.length?'var(--bg)':'var(--accent)';all.style.color=activeRSSFilters.length?'':'#fff';}
       var kw=document.getElementById('search-keyword');if(kw)kw.value=buildGroupKeyword();
     }
+    // keywordGroups splits a keyword string into whitespace-separated groups
+    // while keeping quoted values (tags that contain spaces) together.
+    // Mirrors keywordfilter.SplitGroups on the server.
+    function keywordGroups(s){
+      var out=[],cur='',q=false,esc=false;
+      for(var i=0;i<s.length;i++){
+        var ch=s.charAt(i);
+        if(q){
+          if(esc){cur+=ch;esc=false;}
+          else if(ch==='\\'){esc=true;}
+          else if(ch==='"'){q=false;}
+          else cur+=ch;
+        }else if(ch==='"'){q=true;}
+        else if(/\s/.test(ch)){if(cur){out.push(cur);cur='';}}
+        else cur+=ch;
+      }
+      if(cur)out.push(cur);
+      return out;
+    }
+    // keywordQuote wraps a value containing whitespace or quotes, so that a
+    // multi-word title tag ("WebRip 1080p HEVC-10bit AAC") survives the
+    // keyword round-trip as one group instead of being split on its spaces.
+    function keywordQuote(t){var needsQuote=/[\s"]/.test(t);return needsQuote?'"'+t.replace(/\\/g,'\\\\').replace(/"/g,'\\"')+'"':t;}
     function buildGroupKeyword(){
       var bar=document.getElementById('group-chip-bar');if(!bar)return activeRSSFilters.join(' ');
       var grp={};bar.querySelectorAll('span[data-cat]').forEach(function(c){if(c.style.background==='var(--accent)'||c.style.background==='rgb(59,130,246)'){var t=c.getAttribute('data-filter');var g=c.getAttribute('data-cat');if(t&&g){if(!grp[g])grp[g]=[];if(grp[g].indexOf(t)===-1)grp[g].push(t);}}});
-      var parts=[];for(var g in grp){parts.push(g+':'+grp[g].join('|'));}return parts.join(' ');
+      var parts=[];for(var g in grp){parts.push(g+':'+grp[g].map(keywordQuote).join('|'));}return parts.join(' ');
     }
     async function filterByChips(){
       var kw=buildGroupKeyword();
@@ -1267,9 +1289,17 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
       try{
         var r=await fetch('/search/more',{method:'POST',body:fd,headers:{'X-Requested-With':'XMLHttpRequest'}});
         var j=await r.json();
-        if(!j.results||j.results.length===0){return;}
         var tbody=document.querySelector('#search-results tbody');
         if(!tbody)return;
+        if(!j.results||j.results.length===0){
+          // A filter can legitimately match nothing. Returning silently used to
+          // leave the previous, unfiltered rows and total on screen.
+          tbody.innerHTML='<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:14px;">{{index .T "search_no_result"}}</td></tr>';
+          updateSelectedCount();
+          searchTotal=0;currentPage=1;totalPages=1;renderPagination();
+          document.getElementById('search-keyword').value=kw;
+          return;
+        }
         tbody.innerHTML=j.results.map(function(item,i){return buildRowHTML(item,i,0);}).join('');
         // Rows were replaced, so any previous ticks are gone; resync the toolbar.
         updateSelectedCount();
@@ -1354,8 +1384,8 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
 
     function renderChipBar(container,table,groups,catMap,rssQuery){
       var bar=document.createElement('div');bar.id='group-chip-bar';bar.style.cssText='display:flex;flex-direction:column;gap:5px;margin-bottom:10px;';
-      var kwEl=document.getElementById('search-keyword');var hasKw=kwEl&&kwEl.value.trim()!=='';var akw=kwEl?kwEl.value.trim().toLowerCase():'';var akwSet=[];if(akw){var ps=akw.split(/\s+/);ps.forEach(function(p){var ci=p.indexOf(':');if(ci>0){p.substring(ci+1).split('|').forEach(function(t){akwSet.push(t);});}else{akwSet.push(p);}});}
-      if(hasKw){activeRSSFilters=kwEl.value.trim().split(/[\s,]+/).filter(Boolean);updateRSSFilterTags(activeRSSFilters);}
+      var kwEl=document.getElementById('search-keyword');var hasKw=kwEl&&kwEl.value.trim()!=='';var akw=kwEl?kwEl.value.trim().toLowerCase():'';var akwSet=[];if(akw){var ps=keywordGroups(akw);ps.forEach(function(p){var ci=p.indexOf(':');if(ci>0){p.substring(ci+1).split('|').forEach(function(t){akwSet.push(t);});}else{akwSet.push(p);}});}
+      if(hasKw){activeRSSFilters=[];keywordGroups(kwEl.value.trim()).forEach(function(p){var ci=p.indexOf(':');if(ci>0)p=p.substring(ci+1);p.split('|').forEach(function(t){if(t)activeRSSFilters.push(t);});});updateRSSFilterTags(activeRSSFilters);}
       function mkChip(t,f,isA){var c=document.createElement('span');c.textContent=t;c.setAttribute('data-filter',f);c.style.cssText='padding:3px 10px;border-radius:12px;font-size:11px;white-space:nowrap;cursor:pointer;background:'+(isA?'var(--accent)':'var(--bg)')+';color:'+(isA?'#fff':'')+';border:1px solid '+(isA?'var(--accent)':'var(--line)');return c;}
       var top=document.createElement('div');top.style.cssText='display:flex;flex-wrap:wrap;gap:6px;align-items:center;';top.appendChild(mkChip('全部','',!hasKw));
       var rss=document.createElement('span');rss.textContent='+ RSS';rss.id='chip-rss-btn';rss.style.cssText='padding:4px 14px;border-radius:14px;background:var(--accent-2);color:#fff;cursor:pointer;font-size:12px;margin-left:auto;';

@@ -31,6 +31,7 @@ import (
 	"github.com/lingeringdawn/pan-fetcher/config"
 	"github.com/lingeringdawn/pan-fetcher/indexer"
 	"github.com/lingeringdawn/pan-fetcher/jackett"
+	"github.com/lingeringdawn/pan-fetcher/keywordfilter"
 	"github.com/lingeringdawn/pan-fetcher/media"
 	"github.com/lingeringdawn/pan-fetcher/notify"
 	p115pkg "github.com/lingeringdawn/pan-fetcher/p115"
@@ -3382,7 +3383,7 @@ func applyKeywordFilter(results []indexer.SearchResult, keyword string) []indexe
 	if kw == "" {
 		return results
 	}
-	groups := strings.Fields(kw)
+	groups := keywordfilter.SplitGroups(kw)
 	filtered := make([]indexer.SearchResult, 0, len(results))
 	for _, r := range results {
 		titleLower := strings.ToLower(r.Title)

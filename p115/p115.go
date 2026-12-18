@@ -12,6 +12,7 @@ import (
 	"github.com/deadblue/elevengo"
 	"github.com/deadblue/elevengo/option"
 	"github.com/lingeringdawn/pan-fetcher/config"
+	"github.com/lingeringdawn/pan-fetcher/keywordfilter"
 	"github.com/lingeringdawn/pan-fetcher/media"
 	"github.com/lingeringdawn/pan-fetcher/request"
 	"github.com/lingeringdawn/pan-fetcher/rsssite"
@@ -647,7 +648,7 @@ type SubInfo struct {
 // Groups are ANDed; tags within a group are ORed.
 func matchKeyword(title, keyword string) bool {
 	titleLower := strings.ToLower(title)
-	groups := strings.Fields(keyword)
+	groups := keywordfilter.SplitGroups(keyword)
 	for _, g := range groups {
 		if idx := strings.IndexByte(g, ':'); idx > 0 {
 			tags := strings.Split(g[idx+1:], "|")

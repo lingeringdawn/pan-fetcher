@@ -67,7 +67,7 @@
 定时抓取、去重、关键词过滤、缓存管理。
 
 - **去重**按种子哈希记录，同一资源不会重复推送；缓存可在订阅页逐条查看与清理
-- **关键词过滤**支持分组语法：`group:NEST language:简日内封`（同组内 `|` 表示或，跨组为且）
+- **关键词过滤**支持分组语法：`group:NEST language:简日内封`（同组内 `|` 表示或，跨组为且）；含空格的值用双引号包住，例如 `source:"WebRip 1080p HEVC-10bit AAC"`
 - **过滤词存在地址中**，编辑时正确回显，保存时同步改写
 - 支持由聚合搜索直接生成订阅
 
@@ -332,7 +332,7 @@ The indexer catalog supports batch enable/disable and connection tests; results 
 Scheduled fetching, deduplication, keyword filtering and cache management.
 
 - Deduplication is keyed on torrent hashes, so the same release is never pushed twice; the cache is browsable and clearable per subscription
-- Keyword filters support grouped syntax: `group:NEST language:简日内封` (OR within a group, AND across groups)
+- Keyword filters support grouped syntax: `group:NEST language:简日内封` (OR within a group, AND across groups). Values containing spaces can be quoted, e.g. `source:"WebRip 1080p HEVC-10bit AAC"`.
 - The filter is stored in the feed URL, echoed back correctly when editing, and rewritten on save
 - Subscriptions can be created directly from aggregated search
 
