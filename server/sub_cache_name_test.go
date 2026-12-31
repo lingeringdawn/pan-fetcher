@@ -37,7 +37,7 @@ func TestHandleRssSearchFillsEmptyDnInFeed(t *testing.T) {
 	defer srv.Close()
 
 	s := &Server{Agent: &fakeServerAgent{}, JackettURL: srv.URL, JackettAPIKey: "key", Port: 8115}
-	req := httptest.NewRequest("GET", "/rss/search?q=some-title&indexers=jackett:good1", nil)
+	req := httptest.NewRequest("GET", "/rss/search?q=1080p&indexers=jackett:good1", nil)
 	rec := httptest.NewRecorder()
 	s.handleRssSearch(rec, req)
 	if rec.Code != http.StatusOK {

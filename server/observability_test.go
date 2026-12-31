@@ -371,7 +371,7 @@ func TestHandleRssSearchPartialSuccessStillServesFeed(t *testing.T) {
 	h := newFakeJackett(t)
 	s := &Server{Agent: &fakeServerAgent{}, JackettURL: h.srv.URL, JackettAPIKey: "key", Port: 8115}
 
-	req := httptest.NewRequest("GET", "/rss/search?q=foo&indexers=jackett:good1,jackett:bad1", nil)
+	req := httptest.NewRequest("GET", "/rss/search?q=item&indexers=jackett:good1,jackett:bad1", nil)
 	rec := httptest.NewRecorder()
 	s.handleRssSearch(rec, req)
 
