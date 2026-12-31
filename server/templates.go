@@ -467,6 +467,11 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
     .crumb-sep { color: var(--muted); margin: 0 4px; }
     .fs-tbl td.muted { color: var(--muted); font-size: 12px; }
     .fs-tbl td.mono { font-family: monospace; font-size: 11px; }
+    /* Sortable search-result headers: a click cycles desc/asc/none. */
+    .tbl th.sort-th { cursor: pointer; user-select: none; white-space: nowrap; }
+    .tbl th.sort-th:hover { color: var(--accent); }
+    .tbl th.sort-th .sort-arrow { display: inline-block; margin-left: 3px; font-size: 10px; color: var(--accent); }
+    .tbl th.sort-th.sort-on { color: var(--accent); }
     /* Entry-type icons: a fixed column so names line up regardless of icon
        shape, vertically centred with the row text. */
     .fs-tbl td.fs-icon { width: 28px; color: var(--muted); vertical-align: middle; }
@@ -692,7 +697,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
         <h3 style="margin:0;">{{ico "warning"}} {{index .T "issue_panel_title"}} ({{len .Issues}})</h3>
         <form method="post" action="/issues/dismiss" style="margin:0;">
           <input type="hidden" name="all" value="1">
-          <button type="submit" style="margin:0;padding:3px 10px;font-size:12px;background:var(--bg);border:1px solid var(--line);">{{index .T "issue_panel_clear_all"}}</button>
+          <button type="submit" style="margin:0;padding:3px 10px;font-size:12px;background:var(--bg);border:1px solid var(--line);color:var(--text);">{{index .T "issue_panel_clear_all"}}</button>
         </form>
       </div>
       {{range .Issues}}
@@ -1185,11 +1190,11 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;">
           <input name="q" id="search-q" placeholder="{{index .T "search_ph"}}" value="{{.SearchQuery}}" style="flex:3;min-width:160px;" autofocus>
           <input type="hidden" name="keyword" id="search-keyword" value="{{.SearchKeyword}}">
-          <select name="sort" style="flex:1;min-width:100px;">
-            <option value="seeds"{{if eq .SearchSort "seeds"}} selected{{end}}>{{index .T "sort_seeds"}}</option>
-            <option value="size"{{if eq .SearchSort "size"}} selected{{end}}>{{index .T "sort_size"}}</option>
-            <option value="date"{{if eq .SearchSort "date"}} selected{{end}}>{{index .T "sort_date"}}</option>
-          </select>
+          <!-- Sort state: driven by the clickable table headers below. Kept in
+               hidden inputs so pagination and keyword filtering (which send the
+               whole form) carry it along. Empty sort = 取消排序. -->
+          <input type="hidden" name="sort" id="search-sort" value="{{.SearchSort}}">
+          <input type="hidden" name="sortdir" id="search-sortdir" value="{{.SearchSortDir}}">
           <button type="submit" style="margin-top:0;white-space:nowrap;">{{index .T "search_btn"}}</button>
         </div>
         {{if .IndexerList}}
@@ -1211,7 +1216,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
           <button type="button" id="batch-add-btn" onclick="addSelectedTasks()" disabled
             style="margin:0;padding:4px 14px;font-size:12px;background:var(--accent-2);opacity:.5;">{{index .T "batch_add_btn"}}</button>
         </div>
-        <table class="tbl" id="search-results"><thead><tr><th>#</th><th>{{index .T "name"}}</th><th>{{index .T "size"}}</th><th>↑</th><th>{{index .T "date_label"}}</th><th>{{index .T "indexer_label"}}</th><th style="width:30px;text-align:center;"><input type="checkbox" id="select-all-results" title="{{index .T "select_all"}}" onchange="toggleSelectAllResults(this.checked)" style="cursor:pointer;"></th></tr></thead><tbody>
+        <table class="tbl" id="search-results"><thead><tr><th>#</th><th class="sort-th" data-sort="name" onclick="clickSortHeader('name')" title="{{index .T "sort_cycle_hint"}}">{{index .T "name"}}<span class="sort-arrow" data-sort-arrow="name"></span></th><th class="sort-th" data-sort="size" onclick="clickSortHeader('size')" title="{{index .T "sort_cycle_hint"}}">{{index .T "size"}}<span class="sort-arrow" data-sort-arrow="size"></span></th><th class="sort-th" data-sort="seeds" onclick="clickSortHeader('seeds')" title="{{index .T "sort_cycle_hint"}}">{{index .T "col_seeds"}}<span class="sort-arrow" data-sort-arrow="seeds"></span></th><th class="sort-th" data-sort="date" onclick="clickSortHeader('date')" title="{{index .T "sort_cycle_hint"}}">{{index .T "date_label"}}<span class="sort-arrow" data-sort-arrow="date"></span></th><th class="sort-th" data-sort="indexer" onclick="clickSortHeader('indexer')" title="{{index .T "sort_cycle_hint"}}">{{index .T "indexer_label"}}<span class="sort-arrow" data-sort-arrow="indexer"></span></th><th style="width:30px;text-align:center;"><input type="checkbox" id="select-all-results" title="{{index .T "select_all"}}" onchange="toggleSelectAllResults(this.checked)" style="cursor:pointer;"></th></tr></thead><tbody>
         {{range $i, $r := .SearchResults}}<tr data-title="{{$r.Title}}" data-group="{{$r.Group}}">
           <td class="muted" style="font-size:11px;text-align:center;">{{add $i 1}}</td>
           <td>{{if $r.PageURL}}<a href="{{$r.PageURL}}" target="_blank">{{$r.Title}}</a>{{else}}{{$r.Title}}{{end}}</td>
@@ -1236,6 +1241,73 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
       else{lastSearchParams=curParams;sessionStorage.setItem('pan-fetcher-last-params',curParams);}
     });
     var lastSearchParams=sessionStorage.getItem('pan-fetcher-last-params')||'';
+    // Sort state lives here and in the two hidden inputs above. Clicking a
+    // sortable table header cycles: descending → ascending → no sort
+    // (the original merge order). No more dropdown in the search row.
+    var searchSort="{{.SearchSort}}";
+    var searchSortDir="{{.SearchSortDir}}";
+    function nextSortState(field,curField,curDir){
+      if(curField!==field)return {field:field,dir:'desc'};
+      if(curDir==='desc')return {field:field,dir:'asc'};
+      return {field:'',dir:''};
+    }
+    function updateSortArrows(){
+      document.querySelectorAll('#search-results th.sort-th').forEach(function(th){
+        var f=th.getAttribute('data-sort');
+        var arrow=th.querySelector('.sort-arrow');
+        var on=searchSort===f&&searchSortDir;
+        if(arrow)arrow.textContent=on?(searchSortDir==='asc'?'▲':'▼'):'';
+        th.classList.toggle('sort-on',!!on);
+        th.setAttribute('aria-sort',on?(searchSortDir==='asc'?'ascending':'descending'):'none');
+      });
+    }
+    async function applySearchSort(field,dir){
+      searchSort=field||'';
+      searchSortDir=searchSort?(dir==='asc'?'asc':'desc'):'';
+      var si=document.getElementById('search-sort'),sd=document.getElementById('search-sortdir');
+      if(si)si.value=searchSort;
+      if(sd)sd.value=searchSortDir;
+      updateSortArrows();
+      var form=document.getElementById('search-form');
+      if(!form)return;
+      var fd=new URLSearchParams(new FormData(form));
+      if(!fd.get('q')){var sq=sessionStorage.getItem('pan-fetcher-query');if(sq)fd=new URLSearchParams(sq);}
+      if(!fd.get('q'))return;
+      fd.set('keyword',buildGroupKeyword());
+      fd.set('offset','0');
+      // Keep the submit handler's "params unchanged → filter from cache" check
+      // in sync: after a header sort, pressing 搜索 should not re-query Jackett.
+      var cmp=new URLSearchParams(fd);cmp.delete('keyword');cmp.delete('offset');
+      lastSearchParams=cmp.toString();
+      try{sessionStorage.setItem('pan-fetcher-last-params',lastSearchParams);}catch(e){}
+      try{
+        var r=await fetch('/search/more',{method:'POST',body:fd,headers:{'X-Requested-With':'XMLHttpRequest'}});
+        var j=await r.json();
+        var tbody=document.querySelector('#search-results tbody');
+        if(!tbody)return;
+        if(!j.results||j.results.length===0){
+          tbody.innerHTML='<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:14px;">{{index .T "search_no_result"}}</td></tr>';
+          updateSelectedCount();
+          searchTotal=0;currentPage=1;totalPages=1;renderPagination();
+          return;
+        }
+        tbody.innerHTML=j.results.map(function(item,i){return buildRowHTML(item,i,0);}).join('');
+        updateSelectedCount();
+        searchTotal=j.total||0;
+        currentPage=1;
+        totalPages=searchTotal>0?Math.ceil(searchTotal/pageSize):1;
+        renderPagination();
+        try{
+          sessionStorage.setItem('pan-fetcher-query',new URLSearchParams(new FormData(form)).toString());
+          sessionStorage.setItem('pan-fetcher-page',JSON.stringify({currentPage:currentPage,totalPages:totalPages,searchTotal:searchTotal,pageSize:pageSize}));
+        }catch(e){}
+      }catch(e){console.error(e);}
+    }
+    async function clickSortHeader(field){
+      var st=nextSortState(field,searchSort,searchSortDir);
+      await applySearchSort(st.field,st.dir);
+    }
+    updateSortArrows();
     var searchTotal={{.SearchTotal}};
     var pageSize={{.PageSize}};
     var currentPage=1;
@@ -1252,7 +1324,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
       var savedQuery=sessionStorage.getItem('pan-fetcher-query');
       var savedPage=sessionStorage.getItem(pgKey);
       if(savedPage){try{var ps=JSON.parse(savedPage);currentPage=ps.currentPage||1;totalPages=ps.totalPages||1;searchTotal=ps.searchTotal||0;pageSize=ps.pageSize||50;}catch(e){}}
-      if(savedQuery&&!{{.SearchQuery}}){var fd=new URLSearchParams(savedQuery);if(fd.get('q')){document.getElementById('search-q').value=fd.get('q');document.getElementById('search-form').submit();}}
+      if(savedQuery&&!{{.SearchQuery}}){var fd=new URLSearchParams(savedQuery);if(fd.get('q')){document.getElementById('search-q').value=fd.get('q');var ss=document.getElementById('search-sort'),sd=document.getElementById('search-sortdir');if(ss&&fd.has('sort'))ss.value=fd.get('sort');if(sd&&fd.has('sortdir'))sd.value=fd.get('sortdir');document.getElementById('search-form').submit();}}
       {{end}}
     })();
     </script>
@@ -3386,7 +3458,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;">
           <div style="flex:2;min-width:120px;"><label style="font-size:12px;">{{index .T "sub_name_label"}}</label><input name="name" id="sub-name" placeholder="{{index .T "add_sub_name_ph"}}" style="font-size:13px;"></div>
           <div style="flex:2;min-width:160px;"><label style="font-size:12px;">{{index .T "rss_addr_label"}}</label><input name="url" id="sub-url" placeholder="{{index .T "add_sub_url_ph"}}" style="font-size:13px;"></div>
-          <div style="flex:1;min-width:200px;"><label style="font-size:12px;">{{index .T "dir_id_opt"}} / {{index .T "subdir_opt"}}</label><div style="display:flex;gap:4px;"><input name="cid" id="sub-cid" placeholder="cid" style="font-size:13px;flex:1;"><input name="savepath" placeholder="{{index .T "subdir_opt"}}" style="font-size:13px;flex:1;"><button type="button" onclick="browseDirsFor('sub-cid')" title="{{index .T "browse_btn"}}" style="font-size:13px;padding:4px 8px;margin:0;background:var(--bg);border:1px solid var(--line);border-radius:6px;cursor:pointer;">{{index .T "browse_btn"}}</button></div></div>
+          <div style="flex:1;min-width:200px;"><label style="font-size:12px;">{{index .T "dir_id_opt"}} / {{index .T "subdir_opt"}}</label><div style="display:flex;gap:4px;"><input name="cid" id="sub-cid" placeholder="cid" style="font-size:13px;flex:1;"><input name="savepath" placeholder="{{index .T "subdir_opt"}}" style="font-size:13px;flex:1;"><button type="button" onclick="browseDirsFor('sub-cid')" title="{{index .T "browse_btn"}}" style="font-size:13px;padding:4px 8px;margin:0;background:var(--bg);border:1px solid var(--line);border-radius:6px;cursor:pointer;color:var(--text);">{{index .T "browse_btn"}}</button></div></div>
         </div>
         <!-- Says what can go in the address field, because "just a feed URL" is
              not the constraint the caller runs into: the feed itself has to carry

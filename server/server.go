@@ -172,6 +172,9 @@ type dashboardData struct {
 	AllTagsJSON   template.JS // JSON of all unique tags from full search results
 	AllGroupsJSON template.JS // JSON of all validated group names from full search results
 	SearchSort     string
+	// SearchSortDir is "asc" / "desc" while a column sort is active and "" in
+	// the "取消排序" state.
+	SearchSortDir  string
 	SearchIndexers []string
 	RssURL         string
 	SavedSearches  []savedSearch
@@ -226,9 +229,13 @@ var rssJsonPath = "rss.json"
 var (
 	searchCacheMu   sync.Mutex
 	searchCache     []indexer.SearchResult // filtered by current keyword
-	searchCacheFull []indexer.SearchResult // all results, never filtered (for tag extraction & re-filter)
-	searchCtx       searchContext
-	filterKeyword   string // the keyword currently applied to searchCache
+	searchCacheFull []indexer.SearchResult // all results, never filtered (sorted for display)
+	// searchCacheOriginal is the merge order before any column sort. "取消排序"
+	// restores it, and every later sort is applied to a copy of it rather than
+	// to an already-sorted slice.
+	searchCacheOriginal []indexer.SearchResult
+	searchCtx           searchContext
+	filterKeyword       string // the keyword currently applied to searchCache
 )
 
 // searchCacheFile is resolved against dataDir at startup so that the cache
@@ -238,6 +245,7 @@ var searchCacheFile = "search-cache.json"
 type persistedSearch struct {
 	Query     string                 `json:"query"`
 	Sort      string                 `json:"sort"`
+	SortDir   string                 `json:"sort_dir,omitempty"`
 	Indexers  []string               `json:"indexers"`
 	Keyword   string                 `json:"keyword"`
 	PageSize  int                    `json:"page_size"`
@@ -247,13 +255,17 @@ type persistedSearch struct {
 func saveSearchCache() {
 	searchCacheMu.Lock()
 	defer searchCacheMu.Unlock()
+	// Results stores the unsorted merge order on purpose: the sort state is
+	// saved next to it, so a reload can re-apply any direction and the
+	// "取消排序" state still has the original order available.
 	ps := persistedSearch{
 		Query:    searchCtx.Query,
 		Sort:     searchCtx.Sort,
+		SortDir:  searchCtx.SortDir,
 		Indexers: searchCtx.Indexers,
 		Keyword:  filterKeyword,
 		PageSize: searchCtx.PageSize,
-		Results:  searchCacheFull,
+		Results:  searchCacheOriginal,
 	}
 	b, _ := json.MarshalIndent(ps, "", "  ")
 	os.WriteFile(searchCacheFile, b, 0644)
@@ -271,14 +283,22 @@ func loadSearchCache() *persistedSearch {
 	if len(ps.Results) == 0 {
 		return nil
 	}
-	// Restore globals
+	// Older cache files only stored a field name; default its direction the
+	// same way the search handler does.
+	ps.Sort, ps.SortDir = normalizeSearchSort(ps.Sort, ps.SortDir)
+	// Restore globals. The persisted results are the unsorted merge order; the
+	// displayed cache is rebuilt from it according to the saved sort state.
 	searchCacheMu.Lock()
-	searchCacheFull = ps.Results
+	searchCacheOriginal = ps.Results
+	full := append([]indexer.SearchResult(nil), ps.Results...)
+	indexer.SortResultsDir(full, ps.Sort, ps.SortDir)
+	searchCacheFull = full
 	searchCache = applyKeywordFilter(searchCacheFull, ps.Keyword)
 	filterKeyword = ps.Keyword
 	searchCtx = searchContext{
 		Query:    ps.Query,
 		Sort:     ps.Sort,
+		SortDir:  ps.SortDir,
 		Indexers: ps.Indexers,
 		NextPage: 2,
 		PageSize: ps.PageSize,
@@ -290,6 +310,7 @@ func loadSearchCache() *persistedSearch {
 type searchContext struct {
 	Query     string
 	Sort      string
+	SortDir   string   // "asc" / "desc"; empty while no column sort is active
 	Indexers  []string // includes "jackett:xxx" prefixed
 	NextPage  int      // next page to fetch (2, 3, ...)
 	PageSize  int      // items per display page
@@ -4254,6 +4275,7 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 			data.SearchQuery = ps.Query
 			data.SearchKeyword = ps.Keyword
 			data.SearchSort = ps.Sort
+			data.SearchSortDir = ps.SortDir
 			data.SearchIndexers = ps.Indexers
 			data.PageSize = ps.PageSize
 			if data.PageSize <= 0 { data.PageSize = 50 }
@@ -4322,12 +4344,11 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		// Parse filters
-		sortBy := strings.TrimSpace(r.FormValue("sort"))
+		// Parse filters. No sort field (the "取消排序" state of the column
+		// headers) keeps the merged indexers' order; a field without a direction
+		// defaults to descending so old links and saved searches keep working.
+		sortBy, sortDir := parseSearchSort(r)
 		keyword := strings.TrimSpace(r.FormValue("keyword"))
-		if sortBy == "" {
-			sortBy = "seeds"
-		}
 		indexers := r.Form["indexer"]
 
 		// Determine which Jackett indexers participate in this search.
@@ -4398,6 +4419,7 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		data.SearchKeyword = keyword
 
 		data.SearchSort = sortBy
+		data.SearchSortDir = sortDir
 		data.SearchIndexers = indexers
 		data.SearchErrors = se.Errors
 
@@ -4418,7 +4440,6 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		searchCacheMu.Lock()
-		indexer.SortResults(se.Results, sortBy)
 		searchCacheFull = dedupSlice(se.Results, nil)
 		// Extract group from first [...] or 【...】 in title (with validation)
 		groupRe := regexp.MustCompile(`^[[【]([^\]】]{1,40})[\]】]`)
@@ -4430,12 +4451,16 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
+		// Remember the merge order before sorting so "取消排序" can restore it.
+		searchCacheOriginal = append([]indexer.SearchResult(nil), searchCacheFull...)
+		indexer.SortResultsDir(searchCacheFull, sortBy, sortDir)
 		// Apply keyword filter onto searchCache (working set)
 		searchCache = applyKeywordFilter(searchCacheFull, keyword)
 		filterKeyword = keyword
 		searchCtx = searchContext{
 			Query:    q,
 			Sort:     sortBy,
+			SortDir:  sortDir,
 			Indexers: indexers,
 			NextPage: 2,
 			PageSize: pageSize,
@@ -4472,7 +4497,7 @@ func (s *Server) handleSearchMore(w http.ResponseWriter, r *http.Request) {
 	}
 	offset, _ := strconv.Atoi(r.FormValue("offset"))
 	keyword := strings.TrimSpace(r.FormValue("keyword"))
-	sortBy := strings.TrimSpace(r.FormValue("sort"))
+	sortBy, sortDir := parseSearchSort(r)
 
 	type apiResult struct {
 		Title       string `json:"title"`
@@ -4491,6 +4516,7 @@ func (s *Server) handleSearchMore(w http.ResponseWriter, r *http.Request) {
 	if pageSize <= 0 {
 		pageSize = 50
 	}
+	changed := false
 	// If keyword changed, re-filter from full cache
 	if keyword != filterKeyword {
 		if keyword == "" {
@@ -4499,13 +4525,15 @@ func (s *Server) handleSearchMore(w http.ResponseWriter, r *http.Request) {
 			searchCache = applyKeywordFilter(searchCacheFull, keyword)
 		}
 		filterKeyword = keyword
+		changed = true
 	}
-	// If sort changed, re-sort the full cache and re-apply keyword
-	if sortBy != "" && sortBy != ctx.Sort {
-		// Make a copy and sort it
-		sortedFull := make([]indexer.SearchResult, len(searchCacheFull))
-		copy(sortedFull, searchCacheFull)
-		indexer.SortResults(sortedFull, sortBy)
+	// If the sort selection changed, re-sort a fresh copy of the original
+	// merge order and re-apply the keyword filter. Sorting the already-sorted
+	// slice (as this used to) could not bring "取消排序" back to the original
+	// order, and an empty sort now names that state explicitly.
+	if sortBy != ctx.Sort || sortDir != ctx.SortDir {
+		sortedFull := append([]indexer.SearchResult(nil), searchCacheOriginal...)
+		indexer.SortResultsDir(sortedFull, sortBy, sortDir)
 		searchCacheFull = sortedFull
 		// Re-apply keyword filter on newly sorted cache
 		if filterKeyword == "" {
@@ -4514,9 +4542,20 @@ func (s *Server) handleSearchMore(w http.ResponseWriter, r *http.Request) {
 			searchCache = applyKeywordFilter(searchCacheFull, filterKeyword)
 		}
 		ctx.Sort = sortBy
+		ctx.SortDir = sortDir
+		changed = true
 	}
+	// Keep the context in step: later page requests read the current sort state
+	// from it, not from the state the first search was made with.
+	searchCtx = ctx
 	cached := searchCache
 	searchCacheMu.Unlock()
+	if changed {
+		// Column sorting and chip filtering go through /search/more, not a full
+		// search. Without this the persisted cache still described the previous
+		// sort state and a page refresh reverted it.
+		saveSearchCache()
+	}
 
 	// Return up to pageSize items from the cache (skip offset items)
 	skip := offset
@@ -4562,6 +4601,7 @@ func (s *Server) handleSearchClearCache(w http.ResponseWriter, r *http.Request) 
 	searchCacheMu.Lock()
 	searchCache = nil
 	searchCacheFull = nil
+	searchCacheOriginal = nil
 	filterKeyword = ""
 	searchCacheMu.Unlock()
 	w.WriteHeader(http.StatusOK)
