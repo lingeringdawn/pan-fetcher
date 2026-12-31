@@ -501,6 +501,12 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
     .crumb-sep { color: var(--muted); margin: 0 4px; }
     .fs-tbl td.muted { color: var(--muted); font-size: 12px; }
     .fs-tbl td.mono { font-family: "Cascadia Code", Consolas, monospace; font-size: 11px; }
+    /* Search result table: the short numeric columns must stay on one line;
+       only the title column is allowed to wrap. */
+    #search-results td:nth-child(1), #search-results td:nth-child(3), #search-results td:nth-child(4),
+    #search-results td:nth-child(5), #search-results td:nth-child(6), #search-results td:nth-child(7) {
+      white-space: nowrap; word-break: normal;
+    }
     /* Sortable search-result headers: a click cycles desc/asc/none. */
     .tbl th.sort-th { cursor: pointer; user-select: none; white-space: nowrap; transition: color .12s; }
     .tbl th.sort-th:hover { color: var(--accent); }
