@@ -73,6 +73,14 @@ type DedupChecker interface {
 	Save()
 }
 
+// DedupNamer is optionally implemented by a DedupChecker that can remember a
+// display name for an entry. The RSS item title is what the subscriber saw;
+// extracting it from the magnet's dn= is unreliable (some indexers, dmhy via
+// Jackett among them, send an empty dn= placeholder).
+type DedupNamer interface {
+	SetDisplayName(subKey, magnet, name string)
+}
+
 type Agent struct {
 	Agent         *elevengo.Agent
 	StoreInstance *store.Store
@@ -808,6 +816,7 @@ func (ag *Agent) ProcessRSSFeed(rssURL, cid, savepath, subKey string) ([]string,
 	// submitted counts the names whose chunk was accepted, so a partial failure
 	// reports exactly what went through.
 	submitted := 0
+	base := 0 // index in names/magnets of the first entry of this chunk
 	for i, urls := range chunkBy(magnets, defaultChunkSize) {
 		err := ag.addOffline(urls, cid, savepath)
 		if err != nil {
@@ -817,11 +826,16 @@ func (ag *Agent) ProcessRSSFeed(rssURL, cid, savepath, subKey string) ([]string,
 		submitted += len(urls)
 		log.Printf("[feed] chunk %d: submitted %d tasks", i+1, len(urls))
 		if ag.Dedup != nil {
-			for _, u := range urls {
+			namer, _ := ag.Dedup.(DedupNamer)
+			for j, u := range urls {
 				ag.Dedup.Add(subKey, u)
+				if namer != nil && base+j < len(names) {
+					namer.SetDisplayName(subKey, u, names[base+j])
+				}
 			}
 			ag.Dedup.Save()
 		}
+		base += len(urls)
 		if i != len(magnets)/defaultChunkSize {
 			time.Sleep(time.Second * time.Duration(chunkDelay))
 		}

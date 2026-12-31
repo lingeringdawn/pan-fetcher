@@ -943,9 +943,9 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
                 cnt++;
                 var display=it.name||it.hash;
                 html+='<tr style="border-bottom:1px solid #e8ecf1;">';
-                html+='<td style="padding:3px 6px;max-width:400px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;" title="'+(it.hash||'')+'">'+display+'</td>';
+                html+='<td style="padding:3px 6px;max-width:400px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;" title="'+escHTML(it.hash||'')+'">'+escHTML(display)+'</td>'; // escHTML: titles contain & and may contain < or quotes
                 html+='<td style="padding:3px 6px;text-align:right;">';
-                html+='<button data-hash="'+it.hash+'" data-sub="'+subKey.replace(/"/g,'&quot;')+'" onclick="removeCacheHash(this)" style="padding:1px 6px;font-size:10px;margin:0;background:var(--danger);">{{ico "close"}}</button>';
+                html+='<button data-hash="'+escHTML(it.hash)+'" data-sub="'+escHTML(subKey)+'" onclick="removeCacheHash(this)" style="padding:1px 6px;font-size:10px;margin:0;background:var(--danger);">{{ico "close"}}</button>';
                 html+='</td></tr>';
               });
               html+='</table>';

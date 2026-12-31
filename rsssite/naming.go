@@ -22,6 +22,36 @@ func ExtractNameFromMagnet(magnet string) string {
 	return ""
 }
 
+// EnsureMagnetName makes sure a magnet carries the release title as its dn=
+// display name.
+//
+// Some indexers (dmhy through Jackett, for example) return magnets with an
+// empty placeholder: "magnet:?xt=urn:btih:...&dn=&tr=...". A check for the
+// substring "dn=" treats that as an already-named magnet, so the title used to
+// be left out entirely; the subscription cache then had no name to show and
+// fell back to the raw hash. An existing non-empty dn= is kept: the indexer may
+// have named the release differently from the feed title.
+func EnsureMagnetName(magnet, title string) string {
+	title = strings.TrimSpace(title)
+	if title == "" || !strings.HasPrefix(strings.ToLower(magnet), "magnet:?") {
+		return magnet
+	}
+	parts := strings.Split(magnet, "&")
+	found := false
+	for i, part := range parts {
+		if strings.HasPrefix(strings.ToLower(part), "dn=") {
+			if strings.TrimSpace(part[3:]) == "" {
+				parts[i] = "dn=" + neturl.QueryEscape(title)
+			}
+			found = true
+		}
+	}
+	if !found {
+		parts = append(parts, "dn="+neturl.QueryEscape(title))
+	}
+	return strings.Join(parts, "&")
+}
+
 // ExtractNameFromURL returns the release name carried by a download link.
 //
 // Indexers — and the Jackett proxy in front of them — hand back a .torrent URL and

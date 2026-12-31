@@ -531,6 +531,21 @@ func (d *dedupCache) SetTorrentError(url, errMsg string) {
 	d.saveLocked()
 }
 
+// SetDisplayName records the release title for the entry a magnet is stored
+// under. ProcessRSSFeed calls it with the RSS item's title, which is the name
+// the subscriber actually saw — more reliable than parsing the magnet's dn=,
+// which some indexers leave empty or spell differently.
+func (d *dedupCache) SetDisplayName(subKey, magnet, name string) {
+	if strings.TrimSpace(name) == "" {
+		return
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if h := dedupStoreKey(magnet); h != "" {
+		d.hashNames[h] = name
+	}
+}
+
 func (d *dedupCache) SetHashName(hash, name string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -1894,9 +1909,11 @@ func (s *Server) handleRssSearch(w http.ResponseWriter, r *http.Request) {
 					}
 				}
 			}
-		} else if strings.HasPrefix(guid, "magnet:?") && !strings.Contains(guid, "dn=") && result.Title != "" {
-			// Add dn= parameter to existing magnet links for display names
-			guid = guid + "&dn=" + url.QueryEscape(result.Title)
+		} else if strings.HasPrefix(guid, "magnet:?") {
+			// Make sure the magnet carries the release title for display: an empty
+			// dn= placeholder (dmhy through Jackett) was previously treated as
+			// already named, so the title was never filled in.
+			guid = rsssite.EnsureMagnetName(guid, result.Title)
 		}
 		pubDate := ""
 		if !result.PublishDate.IsZero() {
@@ -2702,9 +2719,13 @@ func (s *Server) handleDedupHashes(w http.ResponseWriter, r *http.Request) {
 	for _, h := range hashes {
 		name := globalDedup.GetHashName(h)
 		if name == "" {
-			// Fallback: try to extract from URL
+			// Fallback for entries recorded before names were stored: a .torrent
+			// link carries the name in file= / title= / name=, a magnet in dn=.
 			if u := globalDedup.TorrentURLByHash(h); u != "" {
-				name = extractNameFromURL(u)
+				name = rsssite.ExtractNameFromURL(u)
+				if name == "" {
+					name = rsssite.ExtractNameFromMagnet(u)
+				}
 			}
 		}
 		out = append(out, hashEntry{Hash: h, Name: name, URL: globalDedup.TorrentURLByHash(h)})
@@ -2766,18 +2787,6 @@ func (s *Server) handleLogPage(w http.ResponseWriter, r *http.Request) {
 	// prepend incremental blocks without reordering anything.
 	data.Logs = logBuf.Lines()
 	dashboardTemplate.Execute(w, data)
-}
-
-func extractNameFromURL(rawURL string) string {
-	if strings.Contains(rawURL, "dn=") {
-		for _, part := range strings.Split(rawURL, "&") {
-			if strings.HasPrefix(strings.ToLower(part), "dn=") {
-				n, _ := url.QueryUnescape(part[3:])
-				return n
-			}
-		}
-	}
-	return ""
 }
 
 func (s *Server) handleAbout(w http.ResponseWriter, r *http.Request) {
