@@ -96,3 +96,23 @@ func TestModernFormControlStyles(t *testing.T) {
 		}
 	}
 }
+
+// TestFluentButtonVariants pins the tonal button scheme: inline background
+// overrides are remapped for primary, secondary, danger, neutral and grey
+// buttons, covering template and JS-generated buttons alike.
+func TestFluentButtonVariants(t *testing.T) {
+	src := readSource(t, templateSourceFile)
+	for _, want := range []string{
+		`button[style*="var(--accent)"]:not(:disabled) {`,
+		`button[style*="var(--accent-2)"]:not(:disabled) {`,
+		`button[style*="var(--danger)"]:not(:disabled) {`,
+		`button[style*="background:var(--bg)"]:not(:disabled) {`,
+		`button[style*="background:#6b7280"]:not(:disabled) {`,
+		`background: rgba(14, 116, 144, 0.10) !important;`,
+		`background: rgba(196, 43, 28, 0.09) !important;`,
+	} {
+		if !strings.Contains(src, want) {
+			t.Errorf("button variant rule missing %q", want)
+		}
+	}
+}

@@ -496,6 +496,60 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
     button:focus-visible { outline: none; box-shadow: var(--focus-ring); }
     button:disabled { opacity: .5; cursor: not-allowed; box-shadow: none; }
     button.secondary { background: var(--accent-2); }
+    /* Button variants (Fluent-inspired): inline backgrounds set by the
+       templates and by JS modals are remapped here, so every button uses one
+       language. Filled accent = primary action; tinted surface + dark text =
+       secondary / danger; neutral bordered surface = ordinary action. */
+    button[style*="var(--accent)"]:not(:disabled) {
+      background: linear-gradient(180deg, #2a7ed2 0%, #0f6cbd 100%) !important;
+      color: #fff !important;
+      border: 1px solid rgba(10, 80, 140, 0.55) !important;
+      box-shadow: 0 1px 2px rgba(15, 108, 189, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+    }
+    button[style*="var(--accent)"]:hover:not(:disabled) {
+      box-shadow: 0 3px 10px rgba(15, 108, 189, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+    }
+    button[style*="var(--accent-2)"]:not(:disabled) {
+      background: rgba(14, 116, 144, 0.10) !important;
+      color: #0a5566 !important;
+      border: 1px solid rgba(14, 116, 144, 0.26) !important;
+      box-shadow: none;
+    }
+    button[style*="var(--accent-2)"]:hover:not(:disabled) {
+      background: rgba(14, 116, 144, 0.17) !important;
+      border-color: rgba(14, 116, 144, 0.38) !important;
+      box-shadow: none;
+    }
+    button[style*="var(--danger)"]:not(:disabled) {
+      background: rgba(196, 43, 28, 0.09) !important;
+      color: #9f2418 !important;
+      border: 1px solid rgba(196, 43, 28, 0.22) !important;
+      box-shadow: none;
+    }
+    button[style*="var(--danger)"]:hover:not(:disabled) {
+      background: rgba(196, 43, 28, 0.16) !important;
+      border-color: rgba(196, 43, 28, 0.36) !important;
+      box-shadow: none;
+    }
+    button[style*="background:var(--bg)"]:not(:disabled) {
+      background: rgba(255, 255, 255, 0.72) !important;
+      border: 1px solid var(--line) !important;
+      box-shadow: 0 1px 1px rgba(16, 24, 40, 0.04);
+    }
+    button[style*="background:var(--bg)"]:hover:not(:disabled) {
+      background: #ffffff !important;
+      border-color: var(--line-strong) !important;
+      box-shadow: 0 1px 4px rgba(16, 24, 40, 0.08);
+    }
+    button[style*="background:#6b7280"]:not(:disabled) {
+      background: rgba(71, 85, 105, 0.12) !important;
+      color: #334155 !important;
+      border: 1px solid rgba(71, 85, 105, 0.22) !important;
+      box-shadow: none;
+    }
+    button[style*="background:#6b7280"]:hover:not(:disabled) {
+      background: rgba(71, 85, 105, 0.20) !important;
+    }
     .hint { color: var(--muted); font-size: 12px; margin-top: 6px; line-height: 1.55; }
     .status { margin-bottom: 12px; padding: 10px 14px; border-radius: 10px; background: rgba(255, 255, 255, 0.65); border: 1px solid var(--line); font-size: 14px; }
     .ok { color: var(--accent-2); }
