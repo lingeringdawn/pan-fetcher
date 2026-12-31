@@ -95,7 +95,7 @@ func TestSearchPageUsesClientSideCache(t *testing.T) {
 		`function loadSearchState(`,
 		`function initSearchClient(`,
 		`var SEARCH_STATE_KEY='pan-fetcher-search-v2';`,
-		`if(typeof initSearchClient==='function')initSearchClient();`,
+		`document.addEventListener('DOMContentLoaded',initSearchClient)`,
 		`// goToPage paginates the browser-side result set; no request needed.`,
 	} {
 		if !strings.Contains(src, want) {

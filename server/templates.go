@@ -1618,8 +1618,13 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
     }
 
     // Initialize the browser-side search cache (search page only; the function
-    // is defined in the search page block above).
-    if(typeof initSearchClient==='function')initSearchClient();
+    // is defined in the search page block above). Wait for DOMContentLoaded:
+    // buildRowHTML and the pagination helpers live in the utility script block
+    // further down the page, so they are not defined while this block runs.
+    if(typeof initSearchClient==='function'){
+      if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',initSearchClient);
+      else initSearchClient();
+    }
 
     </script>
 
