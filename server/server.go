@@ -317,14 +317,21 @@ var (
 const torrentURLsKey = "_torrent_urls"
 const torrentErrorsKey = "_torrent_errors"
 const hashNamesKey = "_hash_names"
+const subHashNamesKey = "_sub_hash_names"
 
 type dedupCache struct {
 	mu            sync.Mutex
 	subs          map[string]map[string]bool // subKey -> infoHash -> true
 	torrentURLs   map[string]string          // .torrent URL -> info hash
 	torrentErrors map[string]string          // .torrent URL -> last error
-	hashNames     map[string]string          // infoHash -> display name
-	totalEntries  int                        // running counter, O(1)
+	hashNames     map[string]string          // infoHash -> display name (legacy global fallback)
+	// subNames holds the display name each subscription's feed gave an entry.
+	// The same info hash can be cached by two subscriptions with differently
+	// phrased titles (each indexer names releases its own way), so a single
+	// global hash -> name map would make one subscription's cache list show the
+	// other subscription's title. subKey -> infoHash -> name.
+	subNames     map[string]map[string]string
+	totalEntries int // running counter, O(1)
 }
 
 var globalDedup = &dedupCache{
@@ -363,6 +370,18 @@ func (d *dedupCache) Load() {
 			json.Unmarshal(v, &names)
 			for hash, name := range names {
 				d.hashNames[hash] = name
+			}
+		} else if k == subHashNamesKey {
+			var names map[string]map[string]string
+			json.Unmarshal(v, &names)
+			for sub, m := range names {
+				if len(m) == 0 {
+					continue
+				}
+				if d.subNames == nil {
+					d.subNames = make(map[string]map[string]string)
+				}
+				d.subNames[sub] = m
 			}
 		} else {
 			// Support both legacy array format and new map format
@@ -458,6 +477,7 @@ func (d *dedupCache) RemoveSub(subKey string) {
 		d.totalEntries -= len(set)
 	}
 	delete(d.subs, subKey)
+	delete(d.subNames, subKey)
 }
 
 // SubKeys returns all subscription keys in the dedup cache.
@@ -532,18 +552,46 @@ func (d *dedupCache) SetTorrentError(url, errMsg string) {
 }
 
 // SetDisplayName records the release title for the entry a magnet is stored
-// under. ProcessRSSFeed calls it with the RSS item's title, which is the name
-// the subscriber actually saw — more reliable than parsing the magnet's dn=,
-// which some indexers leave empty or spell differently.
+// under, for one subscription. ProcessRSSFeed calls it with the RSS item's
+// title, which is the name the subscriber actually saw — more reliable than
+// parsing the magnet's dn=, which some indexers leave empty or spell
+// differently. Names are kept per subscription: two subscriptions can cache the
+// same info hash with different titles, and neither cache list may show the
+// other's wording. See GetSubHashName / handleDedupHashes.
 func (d *dedupCache) SetDisplayName(subKey, magnet, name string) {
 	if strings.TrimSpace(name) == "" {
 		return
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if h := dedupStoreKey(magnet); h != "" {
-		d.hashNames[h] = name
+	h := dedupStoreKey(magnet)
+	if h == "" {
+		return
 	}
+	if d.subNames == nil {
+		d.subNames = make(map[string]map[string]string)
+	}
+	if d.subNames[subKey] == nil {
+		d.subNames[subKey] = make(map[string]string)
+	}
+	d.subNames[subKey][h] = name
+	if d.hashNames == nil {
+		d.hashNames = make(map[string]string)
+	}
+	// Keep the global map too: it is the fallback for entries cached before
+	// per-subscription names existed.
+	d.hashNames[h] = name
+}
+
+// GetSubHashName returns the display name recorded for one subscription's
+// entry, or "" when that subscription has no per-entry name.
+func (d *dedupCache) GetSubHashName(subKey, hash string) string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if m := d.subNames[subKey]; m != nil {
+		return m[hash]
+	}
+	return ""
 }
 
 func (d *dedupCache) SetHashName(hash, name string) {
@@ -576,6 +624,9 @@ func (d *dedupCache) saveLocked() {
 		names[hash] = name
 	}
 	raw[hashNamesKey] = names
+	if len(d.subNames) > 0 {
+		raw[subHashNamesKey] = d.subNames
+	}
 	for k, set := range d.subs {
 		if len(set) == 0 {
 			continue
@@ -604,6 +655,7 @@ func (d *dedupCache) ClearSub(subKey string) {
 		d.totalEntries -= len(set)
 	}
 	delete(d.subs, subKey)
+	delete(d.subNames, subKey)
 	d.saveLocked()
 	log.Printf("[dedup] cleared subKey=%q (%d remaining)", subKey, len(d.subs))
 }
@@ -620,6 +672,9 @@ func (d *dedupCache) RemoveHash(subKey, hash string) bool {
 		return false
 	}
 	delete(set, hash)
+	if m := d.subNames[subKey]; m != nil {
+		delete(m, hash)
+	}
 	d.totalEntries--
 	if len(set) == 0 {
 		delete(d.subs, subKey)
@@ -2717,7 +2772,12 @@ func (s *Server) handleDedupHashes(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]hashEntry, 0, len(hashes))
 	for _, h := range hashes {
-		name := globalDedup.GetHashName(h)
+		// Prefer the name this subscription's own feed gave the release so the
+		// cache list matches the search list wording for this subscription.
+		name := globalDedup.GetSubHashName(subKey, h)
+		if name == "" {
+			name = globalDedup.GetHashName(h)
+		}
 		if name == "" {
 			// Fallback for entries recorded before names were stored: a .torrent
 			// link carries the name in file= / title= / name=, a magnet in dn=.
