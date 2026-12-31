@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -219,5 +221,134 @@ func TestHandleSearchEmbedsFullPayload(t *testing.T) {
 	}
 	if p.PageSize <= 0 {
 		t.Errorf("payload page_size = %d", p.PageSize)
+	}
+}
+
+// TestChipBarRecomputesTagsAfterFilter verifies the filter chip bar is rebuilt
+// from the filtered result set (categories/counts change after 搜索), mirroring
+// what the old server-side cache returned as all_tags/all_groups.
+func TestChipBarRecomputesTagsAfterFilter(t *testing.T) {
+	src := readSource(t, templateSourceFile)
+	for _, want := range []string{
+		"function collectSearchTags(",
+		"function collectSearchGroups(",
+		"function searchGroupIsValid(",
+		"function utf8Len(",
+		"window._currentAllTags=collectSearchTags(searchView);",
+		"window._currentAllGroups=collectSearchGroups(searchView);",
+		"searchAllTags=Array.isArray(p.all_tags)?p.all_tags:[];",
+		"searchAllGroups=Array.isArray(p.all_groups)?p.all_groups:[];",
+		"allTags:searchAllTags,allGroups:searchAllGroups",
+	} {
+		if !strings.Contains(src, want) {
+			t.Errorf("filter chip bar refresh missing %q", want)
+		}
+	}
+	// The old snapshot code stored only the filtered tag list, which would
+	// make clearing the keyword unable to restore the full chip bar.
+	if strings.Contains(src, "allTags:window._currentAllTags||[]") {
+		t.Error("snapshot still stores the filtered tag list instead of the full universe")
+	}
+}
+
+// rssTwoItemJackett serves two items: one whose title contains "slime" and one
+// that does not, so the title filter's effect is observable.
+func rssTwoItemJackett(t *testing.T) *httptest.Server {
+	t.Helper()
+	item := func(hash, title string) string {
+		return "<item><title>" + title + "</title>" +
+			"<guid>magnet:?xt=urn:btih:" + hash + "&amp;dn=&amp;tr=udp%3A%2F%2Ft.example%3A80</guid>" +
+			"<enclosure url=\"magnet:?xt=urn:btih:" + hash + "&amp;dn=&amp;tr=udp%3A%2F%2Ft.example%3A80\" type=\"application/x-bittorrent\"/>" +
+			"<jackettindexer id=\"good1\">Good One</jackettindexer></item>"
+	}
+	hashA := "1111111111111111111111111111111111111111"
+	hashB := "2222222222222222222222222222222222222222"
+	body := `<?xml version="1.0" encoding="UTF-8"?><rss version="2.0" xmlns:torznab="http://torznab.com/schemas/2015/feed"><channel>` +
+		item(hashA, "[Good] slime alpha [1080p]") + item(hashB, "[Good] unrelated beta [1080p]") + `</channel></rss>`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/rss+xml")
+		w.Write([]byte(body))
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func TestRssSearchAppliesSearchTitleFilter(t *testing.T) {
+	resetRuntimeIssues(t)
+	srv := rssTwoItemJackett(t)
+	s := &Server{Agent: &fakeServerAgent{}, JackettURL: srv.URL, JackettAPIKey: "key", Port: 8115}
+
+	rec := httptest.NewRecorder()
+	s.handleRssSearch(rec, httptest.NewRequest("GET", "/rss/search?q=slime&indexers=jackett:good1", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d: %s", rec.Code, rec.Body.String())
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, "slime alpha") {
+		t.Error("title matching the query was dropped from the RSS feed")
+	}
+	if strings.Contains(body, "unrelated beta") {
+		t.Error("RSS feed still returns results the search list filters out (title filter missing)")
+	}
+
+	// The keyword chip filter is applied on top of the title filter, same as the
+	// web search view.
+	rec2 := httptest.NewRecorder()
+	s.handleRssSearch(rec2, httptest.NewRequest("GET", "/rss/search?q=slime&indexers=jackett:good1&keyword=language:alpha", nil))
+	body2 := rec2.Body.String()
+	if strings.Contains(body2, "unrelated beta") {
+		t.Error("keyword filter let a title-filtered result through")
+	}
+}
+
+func TestRssSearchRespectsTitleFilterSettingOff(t *testing.T) {
+	resetRuntimeIssues(t)
+	saved := dataDir
+	dataDir = t.TempDir()
+	t.Cleanup(func() { dataDir = saved })
+	if err := os.WriteFile(filepath.Join(dataDir, "web-settings.json"), []byte(`{"filter_search_title":false}`), 0644); err != nil {
+		t.Fatal(err)
+	}
+	srv := rssTwoItemJackett(t)
+	s := &Server{Agent: &fakeServerAgent{}, JackettURL: srv.URL, JackettAPIKey: "key", Port: 8115}
+
+	rec := httptest.NewRecorder()
+	s.handleRssSearch(rec, httptest.NewRequest("GET", "/rss/search?q=slime&indexers=jackett:good1", nil))
+	body := rec.Body.String()
+	if !strings.Contains(body, "unrelated beta") {
+		t.Error("with filter_search_title off the RSS feed must return all results, like the search list")
+	}
+}
+
+// TestRssSearchAndSearchPayloadAgree runs the same query through both paths
+// against the same fake Jackett and asserts the result titles are identical
+// after the title filter.
+func TestRssSearchAndSearchPayloadAgree(t *testing.T) {
+	resetRuntimeIssues(t)
+	srv := rssTwoItemJackett(t)
+	s := &Server{Agent: &fakeServerAgent{}, JackettURL: srv.URL, JackettAPIKey: "key", Port: 8115, startTime: time.Now()}
+
+	form := "q=slime&indexer=jackett%3Agood1"
+	req := httptest.NewRequest(http.MethodPost, "/search", strings.NewReader(form))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec := httptest.NewRecorder()
+	s.handleSearch(rec, req)
+	p := payloadFromHTML(t, rec.Body.String())
+	webTitles := []string{}
+	for _, r := range p.Results {
+		webTitles = append(webTitles, r.Title)
+	}
+
+	rrec := httptest.NewRecorder()
+	s.handleRssSearch(rrec, httptest.NewRequest("GET", "/rss/search?q=slime&indexers=jackett:good1", nil))
+	body := rrec.Body.String()
+	rssCount := strings.Count(body, "<item>")
+	if rssCount != len(webTitles) {
+		t.Errorf("rss item count %d != web payload count %d (web=%v)", rssCount, len(webTitles), webTitles)
+	}
+	for _, title := range webTitles {
+		if !strings.Contains(body, title) {
+			t.Errorf("web result %q missing from RSS feed", title)
+		}
 	}
 }

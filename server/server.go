@@ -1854,6 +1854,19 @@ func (s *Server) handleRssSearch(w http.ResponseWriter, r *http.Request) {
 	// Dedup (same as search)
 	se.Results = dedupSlice(se.Results, nil)
 
+	// Keep the subscription feed consistent with the search list: when the
+	// "filter out results without the search terms" setting is on (default),
+	// the aggregated search hides titles that do not contain the query terms.
+	// The local RSS feed must apply the same filter, otherwise "+ RSS" from a
+	// filtered search subscribes to extra entries the list never showed.
+	if s.loadWebSettings().filterSearchTitle() {
+		before := len(se.Results)
+		se.Results = applyTitleFilter(se.Results, q)
+		if dropped := before - len(se.Results); dropped > 0 {
+			log.Printf("[rss] title filter dropped %d/%d results for %q", dropped, before, q)
+		}
+	}
+
 	// Apply keyword filter using same group-aware logic as search
 	se.Results = applyKeywordFilter(se.Results, r.URL.Query().Get("keyword"))
 

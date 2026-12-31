@@ -1398,6 +1398,8 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
     // cache for another tab or another user to overwrite.
     var searchAll=[];        // merge order exactly as the indexers returned it
     var searchView=[];       // current working set: keyword-filtered + sorted
+    var searchAllTags=[];    // tag universe of the full result set (unfiltered)
+    var searchAllGroups=[];  // group universe of the full result set (unfiltered)
     var searchSort="";
     var searchSortDir="";
     var searchKeyword="";
@@ -1505,7 +1507,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
           query:document.getElementById('search-q').value||'',
           keyword:searchKeyword,sort:searchSort,sortDir:searchSortDir,
           pageSize:pageSize,page:currentPage,indexers:indexers,
-          all:searchAll,allTags:window._currentAllTags||[],allGroups:window._currentAllGroups||[]
+          all:searchAll,allTags:searchAllTags,allGroups:searchAllGroups
         }));
       }catch(e){/* quota/unavailable: the in-memory cache still works this page view */}
     }
@@ -1544,6 +1546,52 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
       saveSearchState();
     }
 
+    // The filter chip bar describes the *current* result set, as the old
+    // server-side cache did. These helpers port buildAllTagsList /
+    // buildAllGroupsList / isValidGroup from server.go so the chip bar can be
+    // recomputed in the browser after a keyword filter is applied; without this
+    // the categories and counts stayed frozen at the unfiltered universe.
+    function utf8Len(s){var n=0;for(var i=0;i<s.length;i++){var c=s.charCodeAt(i);if(c<0x80)n+=1;else if(c<0x800)n+=2;else if(c>=0xD800&&c<=0xDBFF){n+=4;i++;}else n+=3;}return n;}
+    function collectSearchTags(results){
+      var re=/[\[【]([^\]】]{1,40})[\]】]/g,seen={},tags=[];
+      for(var i=0;i<results.length;i++){
+        var title=results[i].title||'';re.lastIndex=0;var m;
+        while((m=re.exec(title))!==null){
+          var tag=m[1].trim().replace(/DBD制作组/g,'DBD-Raws').replace(/桜都字幕組/g,'桜都字幕组');
+          if(!tag||utf8Len(tag)>40)continue;
+          if(/^\d+\(\d+\)$/.test(tag)||/^\d{1,4}$/.test(tag))continue;
+          var lk=tag.toLowerCase();if(!seen[lk]){seen[lk]=true;tags.push(tag);}
+        }
+      }
+      return tags;
+    }
+    function searchGroupIsValid(g){
+      g=String(g||'').trim();
+      if(g===''||utf8Len(g)>40)return false;
+      var noise=['合集','全集','总集','新番','特别篇','前篇','后篇','番外','剧场版','第','OVA','OAD'];
+      for(var i=0;i<noise.length;i++){if(g.indexOf(noise[i])>=0)return false;}
+      if(g.charCodeAt(0)>=48&&g.charCodeAt(0)<=57)return false;
+      for(var j=0;j<g.length;j++){var c=g.charCodeAt(j);if((c>=0x4E00&&c<=0x9FFF)||(c>=0x3040&&c<=0x30FF))return true;}
+      if(g.indexOf('&')>=0)return true;
+      if(g.toLowerCase().slice(-5)==='-raws')return true;
+      var known=['DBD','VCB','ANK','Moozzi2','ReinForce','Beatrice','Snow','LowPower','U3-Project','AI-Raws','NC-Raws','Lilith','GJ.Y','c.c','MCE','7³','ANi','Porter'];
+      for(var k=0;k<known.length;k++){if(g.indexOf(known[k])===0)return true;}
+      if(g.length>=2&&g.length<=10&&g.charAt(0)>='A'&&g.charAt(0)<='Z'&&/^[\x00-\x7F]+$/.test(g))return true;
+      return false;
+    }
+    function collectSearchGroups(results){
+      var re=/^[[【]([^\]】]{1,40})[\]】]/,seen={},groups=[];
+      for(var i=0;i<results.length;i++){
+        var m=re.exec(results[i].title||'');
+        if(m){
+          var g=m[1].trim().replace(/DBD制作组/g,'DBD-Raws').replace(/桜都字幕組/g,'桜都字幕组');
+          var lk=g.toLowerCase();
+          if(!seen[lk]&&searchGroupIsValid(g)){seen[lk]=true;groups.push(g);}
+        }
+      }
+      return groups;
+    }
+
     function recomputeSearchView(resetPage,rebuildChips){
       var kw=(searchKeyword||'').trim();
       var out=[];
@@ -1552,6 +1600,17 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
       }
       if(searchSort)sortSearchItems(out,searchSort,searchSortDir);
       searchView=out;
+      // Refresh the chip bar's categories/counts from the filtered results.
+      // With no keyword the full universe applies. If a keyword matched
+      // nothing, keep the previous universe so the selected chips stay
+      // visible and can be unselected.
+      if(!kw){
+        window._currentAllTags=searchAllTags;
+        window._currentAllGroups=searchAllGroups;
+      }else if(searchView.length){
+        window._currentAllTags=collectSearchTags(searchView);
+        window._currentAllGroups=collectSearchGroups(searchView);
+      }
       searchTotal=searchView.length;
       if(resetPage)currentPage=1;
       totalPages=Math.max(1,Math.ceil(searchTotal/pageSize));
@@ -1591,8 +1650,10 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
       searchSort=st.sort||'';
       searchSortDir=searchSort?(st.sortDir==='asc'?'asc':'desc'):'';
       if(st.pageSize>0)pageSize=st.pageSize;
-      window._currentAllTags=Array.isArray(st.allTags)?st.allTags:[];
-      window._currentAllGroups=Array.isArray(st.allGroups)?st.allGroups:[];
+      searchAllTags=Array.isArray(st.allTags)?st.allTags:[];
+      searchAllGroups=Array.isArray(st.allGroups)?st.allGroups:[];
+      window._currentAllTags=searchAllTags;
+      window._currentAllGroups=searchAllGroups;
       var q=document.getElementById('search-q');if(q)q.value=st.query||'';
       var kw=document.getElementById('search-keyword');if(kw)kw.value=searchKeyword;
       var si=document.getElementById('search-sort');if(si)si.value=searchSort;
@@ -1620,8 +1681,10 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
           searchSort=p.sort||'';
           searchSortDir=searchSort?(p.sortdir==='asc'?'asc':'desc'):'';
           if(p.page_size>0)pageSize=p.page_size;
-          window._currentAllTags=p.all_tags||[];
-          window._currentAllGroups=p.all_groups||[];
+          searchAllTags=Array.isArray(p.all_tags)?p.all_tags:[];
+          searchAllGroups=Array.isArray(p.all_groups)?p.all_groups:[];
+          window._currentAllTags=searchAllTags;
+          window._currentAllGroups=searchAllGroups;
           var q=document.getElementById('search-q');if(q)q.value=p.query||'';
           var kw=document.getElementById('search-keyword');if(kw)kw.value=searchKeyword;
           var si=document.getElementById('search-sort');if(si)si.value=searchSort;
