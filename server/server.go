@@ -2151,7 +2151,7 @@ type fsEntry struct {
 	Name    string
 	IsDir   bool
 	Size    string
-	Icon    string
+	IconKey string // icon name in navIconSVG, chosen by fsIconKey
 }
 
 type fsBreadcrumb struct {
@@ -2212,16 +2212,12 @@ func (s *Server) handleFileSystem(w http.ResponseWriter, r *http.Request) {
 
 	fsEntries := make([]fsEntry, 0, len(entries))
 	for _, e := range entries {
-		icon := "📄"
-		if e.IsDir {
-			icon = "📁"
-		}
 		fsEntries = append(fsEntries, fsEntry{
-			ID:    e.ID,
-			Name:  e.Name,
-			IsDir: e.IsDir,
-			Size:  formatSize(e.Size),
-			Icon:  icon,
+			ID:      e.ID,
+			Name:    e.Name,
+			IsDir:   e.IsDir,
+			Size:    formatSize(e.Size),
+			IconKey: fsIconKey(e.Name, e.IsDir),
 		})
 	}
 

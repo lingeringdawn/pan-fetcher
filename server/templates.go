@@ -120,6 +120,21 @@ var navIconSVG = map[string]string{
 	"plus":       `<path d="M12 5v14"/><path d="M5 12h14"/>`,
 	"check":      `<path d="m5 12.5 4.5 4.5L19 6.5"/>`,
 	"refresh":    `<path d="M20 11a8 8 0 1 0-.7 4.5"/><path d="M20 4.5V11h-6.5"/>`,
+
+	// File-manager icons. Drawn on the same 24x24 grid and 1.75 stroke as the
+	// rest of the set. The filesystem page used to show emoji (📁/📄) that
+	// rendered differently per platform and made every file look alike; the list
+	// now distinguishes folders and the common media types.
+	"folder":      `<path d="M3 7.5A2 2 0 0 1 5 5.5h4l2 2.5h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>`,
+	"folder-plus": `<path d="M3 7.5A2 2 0 0 1 5 5.5h4l2 2.5h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="M12 11v5"/><path d="M9.5 13.5h5"/>`,
+	"file":        `<path d="M6 3.5h9l4 4V20a.5.5 0 0 1-.5.5h-12A.5.5 0 0 1 6 20V4a.5.5 0 0 1 .5-.5Z"/><path d="M15 3.5V8h4"/>`,
+	"video":       `<rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="M7.5 4.5v15"/><path d="M16.5 4.5v15"/><path d="M3 9.5h4.5M16.5 9.5H21"/><path d="M3 14.5h4.5M16.5 14.5H21"/>`,
+	"audio":       `<path d="M9 17.5V6l10.5-2.2v11"/><circle cx="6.5" cy="17.5" r="2.5"/><circle cx="17" cy="14.8" r="2.5"/>`,
+	"image":       `<rect x="3" y="4.5" width="18" height="15" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m4 17.5 4.5-4.5 4 4 3-2.5 4.5 3.5"/>`,
+	"archive":     `<rect x="3" y="4" width="18" height="5" rx="1.5"/><path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9"/><path d="M10.5 13h3"/>`,
+	"subtitle":    `<rect x="3" y="5.5" width="18" height="13" rx="2"/><path d="M6.5 10.5h4"/><path d="M13.5 10.5h4"/><path d="M6.5 14.5h7"/>`,
+	"up":          `<path d="M12 19V5"/><path d="m6 11 6-6 6 6"/>`,
+	"move":        `<path d="M3 19V6a1.5 1.5 0 0 1 1.5-1.5h4L11 7.5h8A1.5 1.5 0 0 1 20.5 9v10a1.5 1.5 0 0 1-1.5 1.5H4.5A1.5 1.5 0 0 1 3 19Z"/><path d="M9 14h7"/><path d="m13 11 3 3-3 3"/>`,
 }
 
 // iconSVG renders one of navIconSVG on the shared 24x24 grid.
@@ -452,6 +467,11 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
     .crumb-sep { color: var(--muted); margin: 0 4px; }
     .fs-tbl td.muted { color: var(--muted); font-size: 12px; }
     .fs-tbl td.mono { font-family: monospace; font-size: 11px; }
+    /* Entry-type icons: a fixed column so names line up regardless of icon
+       shape, vertically centred with the row text. */
+    .fs-tbl td.fs-icon { width: 28px; color: var(--muted); vertical-align: middle; }
+    .fs-tbl td.fs-icon .ico { width: 19px; height: 19px; }
+    .fs-tbl tr:hover td.fs-icon { color: var(--accent); }
     .topbar { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; }
     .topbar-msg { flex: 1; font-size: 13px; color: var(--muted); padding: 6px 12px; background: #f8fafc; border: 1px solid var(--line); border-radius: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .topbar-msg.ok { color: var(--accent-2); border-color: #bae6fd; background: #f0f9ff; }
@@ -766,21 +786,21 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
         {{range .FSCrumbs}}<a class="crumb" href="/fs?dir={{.ID}}">{{if eq .ID "0"}}{{index $.T "root_dir"}}{{else}}{{.Name}}{{end}}</a><span class="crumb-sep">/</span>{{end}}
       </div>
       <div style="margin-bottom:10px;">
-        <button onclick="fsNewFolder('{{.FSCurrentID}}')" style="padding:4px 12px;font-size:12px;">{{ico "files"}}{{index .T "new_folder"}}</button>
+        <button onclick="fsNewFolder('{{.FSCurrentID}}')" style="padding:4px 12px;font-size:12px;">{{ico "folder-plus"}}{{index .T "new_folder"}}</button>
       </div>
       {{if .FSEntries}}
       <table class="tbl fs-tbl">
         <thead><tr><th></th><th>{{index .T "name"}}</th><th>{{index .T "size"}}</th><th>ID</th><th></th></tr></thead>
         <tbody>
-        {{if ne .FSCurrentID "0"}}<tr><td>⬆</td><td><a href="/fs?dir={{.FSParentID}}">..</a></td><td></td><td></td><td></td></tr>{{end}}
+        {{if ne .FSCurrentID "0"}}<tr><td>{{ico "up"}}</td><td><a href="/fs?dir={{.FSParentID}}">..</a></td><td></td><td></td><td></td></tr>{{end}}
         {{range .FSEntries}}<tr>
-          <td>{{.Icon}}</td>
+          <td class="fs-icon">{{ico .IconKey}}</td>
           <td>{{if .IsDir}}<a href="/fs?dir={{.ID}}">{{.Name}}</a>{{else}}{{.Name}}{{end}}</td>
           <td class="muted">{{.Size}}</td>
           <td class="muted mono">{{.ID}}</td>
           <td style="white-space:nowrap;">
             <button onclick="fsRename('{{.ID}}','{{.Name}}')" style="padding:2px 6px;font-size:11px;margin:0;" title="{{index $.T "rename"}}">{{ico "edit"}}</button>
-            <button onclick="fsMove('{{.ID}}','{{.Name}}')" style="padding:2px 6px;font-size:11px;margin:0;" title="{{index $.T "move"}}">↗</button>
+            <button onclick="fsMove('{{.ID}}','{{.Name}}')" style="padding:2px 6px;font-size:11px;margin:0;" title="{{index $.T "move"}}">{{ico "move"}}</button>
             <button onclick="fsCopy('{{.ID}}','{{.Name}}')" style="padding:2px 6px;font-size:11px;margin:0;" title="{{index $.T "copy"}}">{{ico "copy"}}</button>
             <button onclick="fsDelete('{{.ID}}','{{.Name}}')" style="background:var(--danger);padding:2px 6px;font-size:11px;margin:0;" title="{{index $.T "delete"}}">{{ico "close"}}</button>
           </td>
