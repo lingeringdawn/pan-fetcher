@@ -1058,7 +1058,18 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
         </tbody>
       </table>
       {{else}}
-      <div class="hint">{{index .T "no_subs_hint"}}</div>
+      <div id="subs-empty-guide" style="margin-top:4px;padding:16px 18px;border:1px dashed var(--line);border-radius:12px;background:var(--bg);">
+        <div style="font-size:14px;font-weight:600;margin-bottom:8px;">{{index .T "subs_empty_title"}}</div>
+        <ol style="margin:0 0 14px;padding-left:20px;font-size:13px;line-height:1.9;">
+          <li>{{index .T "subs_empty_step1"}}</li>
+          <li>{{index .T "subs_empty_step2"}}</li>
+          <li>{{index .T "subs_empty_step3"}}</li>
+        </ol>
+        <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+          <a href="/search" id="subs-empty-go-search" style="display:inline-block;padding:7px 16px;border-radius:8px;background:var(--accent);color:#fff;font-size:13px;text-decoration:none;">{{index .T "subs_empty_go_search"}}</a>
+          <span class="hint" style="margin:0;">{{index .T "subs_empty_manual_hint"}}</span>
+        </div>
+      </div>
       {{end}}
       <script>
         function editSubInline(btn){
@@ -1952,7 +1963,31 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
       .detail-actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:4px;}
       .detail-actions button{padding:10px 22px;font-size:14px;border-radius:10px;}
       @media(max-width:600px){.detail-body{flex-direction:column;align-items:center;margin-top:-40px;padding:0 16px 16px;}.detail-info-col{padding-top:10px;}.detail-poster-img{width:100px;height:150px;}.detail-backdrop-wrap{height:140px;}}
+      .tmdb-key-guide{max-width:640px;margin:20px auto 0;padding:18px 20px;border:1px solid var(--line);border-radius:12px;background:var(--card);}
+      .tmdb-key-guide h3{font-size:16px;margin:0 0 8px;}
+      .tmdb-key-guide .tmdb-key-steps{margin:0 0 14px;padding-left:20px;font-size:13px;line-height:1.9;}
+      .tmdb-key-guide a.tmdb-key-go{display:inline-block;padding:7px 16px;border-radius:8px;background:var(--accent);color:#fff;font-size:13px;text-decoration:none;}
     </style>
+    <!-- TMDB setup guide. Shown when no key is saved, or switched to the
+         invalid-key wording by showTMDBKeyGuide(true) when TMDB rejects the key. -->
+    <div class="tmdb-key-guide" id="tmdb-key-guide"{{if not .TMDBMissing}} style="display:none;"{{end}}
+      data-title-missing="{{index .T "tmdb_guide_missing_title"}}"
+      data-title-invalid="{{index .T "tmdb_guide_invalid_title"}}"
+      data-desc-missing="{{index .T "tmdb_guide_missing_desc"}}"
+      data-desc-invalid="{{index .T "tmdb_guide_invalid_desc"}}">
+      <h3 id="tmdb-key-guide-title">{{if .TMDBMissing}}{{index .T "tmdb_guide_missing_title"}}{{else}}{{index .T "tmdb_guide_invalid_title"}}{{end}}</h3>
+      <p class="hint" id="tmdb-key-guide-desc" style="margin:0 0 12px;line-height:1.7;">{{if .TMDBMissing}}{{index .T "tmdb_guide_missing_desc"}}{{else}}{{index .T "tmdb_guide_invalid_desc"}}{{end}}</p>
+      <ol class="tmdb-key-steps">
+        <li>{{index .T "tmdb_guide_step1"}}</li>
+        <li>{{index .T "tmdb_guide_step2"}}</li>
+        <li>{{index .T "tmdb_guide_step3"}}</li>
+      </ol>
+      <div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap;">
+        <a href="/settings#tmdb" class="tmdb-key-go">{{index .T "tmdb_guide_go_settings"}}</a>
+        <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener" style="font-size:12px;color:var(--accent);">{{index .T "tmdb_guide_get_key"}}</a>
+      </div>
+    </div>
+    <div id="discover-content"{{if .TMDBMissing}} style="display:none;"{{end}}>
     <div class="discover-hero">
       <h2>{{ico "tmdb"}}发现</h2>
       <p>搜索电影和剧集，找到你想要的资源</p>
@@ -2009,6 +2044,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
       <div style="text-align:center;margin-top:14px;" id="trending-more-wrap">
         <button id="btn-trending-more" onclick="loadMoreTrending()" style="padding:8px 28px;font-size:13px;border-radius:20px;background:var(--bg);border:1px solid var(--line);cursor:pointer;display:none;color:var(--accent);">{{ico "download"}}显示更多</button>
       </div>
+    </div>
     </div>
 
     <div id="step-season" class="search-step">
@@ -2068,6 +2104,24 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
     var tmdbMovies=[],tmdbTV=[];
     var detailData=null, detailSeason=0;
 
+    // showTMDBKeyGuide swaps the discover content for the setup guide. Called
+    // when an API response carries need_key (TMDB rejected the saved key).
+    function showTMDBKeyGuide(invalid){
+      var g=document.getElementById('tmdb-key-guide');
+      if(!g)return;
+      var t=document.getElementById('tmdb-key-guide-title');
+      var d=document.getElementById('tmdb-key-guide-desc');
+      var title=g.getAttribute(invalid?'data-title-invalid':'data-title-missing');
+      var desc=g.getAttribute(invalid?'data-desc-invalid':'data-desc-missing');
+      if(t&&title)t.textContent=title;
+      if(d&&desc)d.textContent=desc;
+      g.style.display='';
+      var c=document.getElementById('discover-content');
+      if(c)c.style.display='none';
+      var s=document.getElementById('tmdb-status');
+      if(s)s.textContent='';
+    }
+
     document.getElementById('tmdb-query').addEventListener('keydown',function(e){if(e.key==='Enter')doTMDBSearch();});
 
     async function doTMDBSearch(){
@@ -2077,7 +2131,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
       try{
         var r=await fetch('/api/tmdb/search?q='+encodeURIComponent(q));
         var j=await r.json();
-        if(j.error){document.getElementById('tmdb-status').textContent='!'+j.error;return;}
+        if(j.error){if(j.need_key){showTMDBKeyGuide(true);return;}document.getElementById('tmdb-status').textContent='!'+j.error;return;}
         tmdbMovies=j.movies||[];tmdbTV=j.tv||[];
         var total=tmdbMovies.length+tmdbTV.length;
         document.getElementById('tmdb-status').textContent='找到 '+total+' 个结果（电影 '+tmdbMovies.length+'，电视 '+tmdbTV.length+'）';
@@ -2114,7 +2168,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
       try{
         var r=await fetch('/api/tmdb/detail?type='+encodeURIComponent(mediaType)+'&id='+id);
         var d=await r.json();
-        if(d.error){alert('获取详情失败: '+d.error);return;}
+        if(d.error){if(d.need_key){closeDetail();showTMDBKeyGuide(true);return;}alert('获取详情失败: '+d.error);return;}
         detailData=d; detailSeason=0;
         if(mediaType==='movie'){
           showDetail(d,0);
@@ -2383,6 +2437,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
         var r=await fetch(trendingQuery(1));
         var j=await r.json();
         if(j.error){
+          if(j.need_key){showTMDBKeyGuide(true);return;}
           if(grid)grid.innerHTML='<div style="grid-column:1/-1;text-align:center;padding:30px;color:var(--muted);">'+escHTML(j.error)+'</div>';
           return;
         }
@@ -2400,7 +2455,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
       try{
         var r=await fetch(trendingQuery(next));
         var j=await r.json();
-        if(j.error){btn.innerHTML=moreLabel;btn.disabled=false;return;}
+        if(j.error){if(j.need_key){showTMDBKeyGuide(true);}btn.innerHTML=moreLabel;btn.disabled=false;return;}
         var newMovies=j.movies||[],newTV=j.tv||[];
         if(!newMovies.length&&!newTV.length){
           btn.innerHTML=ICO('check')+'{{index .T "trending_all_loaded"}}';btn.disabled=true;return;
@@ -2442,10 +2497,11 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
       box.innerHTML=h;
     }
 
+    var tmdbKeyMissing={{if .TMDBMissing}}true{{else}}false{{end}};
     renderTrendingYears();
     loadTrendingLangs();
     loadTrendingGenres();
-    loadTrending();
+    if(!tmdbKeyMissing)loadTrending();
     var trendingObserver=new IntersectionObserver(function(entries){
       if(entries[0].isIntersecting){loadMoreTrending();}
     },{rootMargin:'200px'});
@@ -2775,8 +2831,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
           h+='<div class="hint" style="margin-bottom:10px;">{{index .T "jk_not_configured_hint"}}</div>';
           h+='<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">';
           h+='<button type="button" id="jk-detect-btn" onclick="jkDiscover()" style="margin:0;padding:6px 14px;font-size:13px;background:var(--accent-2);">{{index .T "jk_detect_btn"}}</button>';
-          h+='<button type="button" id="jk-install-btn" onclick="jkInstall()" style="margin:0;padding:6px 14px;font-size:13px;background:var(--accent);">{{index .T "jk_install_btn"}}</button>';
-          h+='<a href="/settings" style="font-size:12px;color:var(--accent);">{{index .T "jk_manual_link"}}</a>';
+          h+='<a href="/settings#jackett" style="display:inline-block;padding:6px 14px;border-radius:8px;background:var(--accent);color:#fff;font-size:13px;text-decoration:none;">{{index .T "jk_go_settings_install"}}</a>';
           h+='</div>';
         }
         h+='<div id="jk-setup-result" style="margin-top:10px;font-size:12px;"></div>';
@@ -3484,8 +3539,15 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
         }
 
         // ---- version / update ----------------------------------------------
+        // Mirrors the server-rendered install state: without a built-in Jackett
+        // there is nothing to update, so no update button may be offered.
+        var jkInstalled={{if .JackettInstalled}}true{{else}}false{{end}};
         async function jkCheckUpdate(){
           var el=document.getElementById('jk-update-body');
+          if(!jkInstalled){
+            if(el) el.innerHTML='<span class="hint">{{index .T "jk_update_not_installed"}}</span>';
+            return;
+          }
           if(el) el.innerHTML='<span class="hint">{{icoSpin}}</span>';
           try{
             var r=await fetch('/indexers/jackett/check-update');
@@ -3688,7 +3750,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
         </fieldset>
 
         <!-- Group: Jackett -->
-        <fieldset style="border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin-bottom:14px;">
+        <fieldset id="jackett" style="border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin-bottom:14px;">
           <legend style="font-weight:600;font-size:14px;padding:0 8px;">{{ico "indexers"}}Jackett</legend>
 
           <!-- Mode switch: managed install vs. an instance you run yourself -->
@@ -3736,8 +3798,11 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
             <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px;">
               <button type="button" onclick="jkCheckEnv()" style="margin:0;padding:5px 12px;font-size:12px;background:var(--bg);color:var(--accent-2);border:1px solid var(--line);">{{index .T "jk_env_refresh"}}</button>
               <button type="button" onclick="jkCheckUpdate()" style="margin:0;padding:5px 12px;font-size:12px;background:var(--bg);color:var(--accent-2);border:1px solid var(--line);">{{index .T "jk_update_check_btn"}}</button>
-              <button type="button" id="jk-install-btn" onclick="jkInstall()" style="margin:0;padding:5px 12px;font-size:12px;background:var(--accent);">{{index .T "jk_install_btn"}}</button>
+              {{if .JackettInstalled}}
               <button type="button" id="jk-uninstall-btn" onclick="jkUninstall()" style="margin:0;padding:5px 12px;font-size:12px;background:var(--danger);">{{index .T "jk_uninstall_btn"}}</button>
+              {{else}}
+              <button type="button" id="jk-install-btn" onclick="jkInstall()" style="margin:0;padding:5px 12px;font-size:12px;background:var(--accent);">{{index .T "jk_install_btn"}}</button>
+              {{end}}
             </div>
 
             <h3 style="font-size:13px;margin:12px 0 6px;">{{index .T "jk_env_title"}}</h3>
@@ -3755,7 +3820,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
         </fieldset>
 
         <!-- Group: TMDB -->
-        <fieldset style="border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin-bottom:14px;">
+        <fieldset id="tmdb" style="border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin-bottom:14px;">
           <legend style="font-weight:600;font-size:14px;padding:0 8px;">{{ico "film"}}TMDB API</legend>
           <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;">
             <div style="flex:2;min-width:260px;">

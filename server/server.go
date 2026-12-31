@@ -198,6 +198,12 @@ type dashboardData struct {
 	// FilterSearchTitle reflects the aggregated-search title filter.
 	FilterSearchTitle   bool
 	TMDBAPIKey           string
+	// TMDBMissing is true when no TMDB API key is saved; the discover page then
+	// shows setup guidance instead of empty result grids.
+	TMDBMissing          bool
+	// JackettInstalled reports whether a built-in Jackett binary exists in the
+	// managed install dir. The settings page offers install or uninstall, never both.
+	JackettInstalled     bool
 	AboutVersion         string
 	AutoUpdate      bool
 }
@@ -2588,6 +2594,7 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		data.JackettMode = normalizeJackettMode(ws.JackettMode)
 		data.FilterSearchTitle = ws.filterSearchTitle()
 		data.TMDBAPIKey = ws.TMDBAPIKey
+		data.JackettInstalled = s.jackettInstalled()
 		if s.Agent != nil {
 			data.Settings = s.Agent.GetSettings()
 		}
@@ -2630,6 +2637,7 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	data.JackettMode = normalizeJackettMode(ws.JackettMode)
 	data.FilterSearchTitle = ws.filterSearchTitle()
 	data.TMDBAPIKey = ws.TMDBAPIKey
+	data.JackettInstalled = s.jackettInstalled()
 	if s.Agent != nil {
 		data.Settings = s.Agent.GetSettings()
 	}
@@ -2844,6 +2852,25 @@ func (s *Server) handleAPITasks(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(resp)
 }
 
+// writeTMDBKeyNeeded tells the discover page that no TMDB API key is saved, so
+// it can show the setup guide instead of an empty result list.
+func writeTMDBKeyNeeded(w http.ResponseWriter) {
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"error":    "TMDB API key not configured",
+		"need_key": true,
+	})
+}
+
+// writeTMDBError encodes a TMDB upstream error, flagging a rejected key so the
+// page guides the user to fix it rather than showing a generic failure.
+func writeTMDBError(w http.ResponseWriter, err error) {
+	resp := map[string]interface{}{"error": err.Error()}
+	if media.IsTMDBKeyError(err) {
+		resp["need_key"] = true
+	}
+	json.NewEncoder(w).Encode(resp)
+}
+
 func (s *Server) handleTMDBSearch(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
@@ -2852,12 +2879,12 @@ func (s *Server) handleTMDBSearch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if media.DefaultTMDB == nil {
-		json.NewEncoder(w).Encode(map[string]interface{}{"error": "TMDB not configured"})
+		writeTMDBKeyNeeded(w)
 		return
 	}
 	movies, tvShows, err := media.DefaultTMDB.SearchAll(q)
 	if err != nil {
-		json.NewEncoder(w).Encode(map[string]interface{}{"error": err.Error()})
+		writeTMDBError(w, err)
 		return
 	}
 	// Build response with poster URLs
@@ -2892,7 +2919,7 @@ func (s *Server) handleTMDBSearch(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleTMDBTrending(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	if media.DefaultTMDB == nil {
-		json.NewEncoder(w).Encode(map[string]interface{}{"error": "TMDB not configured"})
+		writeTMDBKeyNeeded(w)
 		return
 	}
 	page := 1
@@ -2949,7 +2976,7 @@ func (s *Server) handleTMDBTrending(w http.ResponseWriter, r *http.Request) {
 				MediaType: "movie", GenreID: genreID, Sort: sort, Year: year, Language: lang, Page: page,
 			})
 			if err != nil {
-				json.NewEncoder(w).Encode(map[string]interface{}{"error": err.Error()})
+				writeTMDBError(w, err)
 				return
 			}
 		}
@@ -2958,13 +2985,13 @@ func (s *Server) handleTMDBTrending(w http.ResponseWriter, r *http.Request) {
 				MediaType: "tv", GenreID: genreID, Sort: sort, Year: year, Language: lang, Page: page,
 			})
 			if err != nil {
-				json.NewEncoder(w).Encode(map[string]interface{}{"error": err.Error()})
+				writeTMDBError(w, err)
 				return
 			}
 		}
 	} else {
 		if movies, tvShows, err = media.DefaultTMDB.TrendingPage(page); err != nil {
-			json.NewEncoder(w).Encode(map[string]interface{}{"error": err.Error()})
+			writeTMDBError(w, err)
 			return
 		}
 	}
@@ -3030,7 +3057,7 @@ func (s *Server) handleTMDBLanguages(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleTMDBDetail(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	if media.DefaultTMDB == nil {
-		json.NewEncoder(w).Encode(map[string]interface{}{"error": "TMDB not configured"})
+		writeTMDBKeyNeeded(w)
 		return
 	}
 	mediaType := r.URL.Query().Get("type")
@@ -3046,7 +3073,7 @@ func (s *Server) handleTMDBDetail(w http.ResponseWriter, r *http.Request) {
 	}
 	detail, err := media.DefaultTMDB.GetDetail(tmdbID, mediaType)
 	if err != nil {
-		json.NewEncoder(w).Encode(map[string]interface{}{"error": err.Error()})
+		writeTMDBError(w, err)
 		return
 	}
 	// Build response
@@ -4181,6 +4208,7 @@ func (s *Server) handleDiscover(w http.ResponseWriter, r *http.Request) {
 	ws := s.loadWebSettings()
 	data.PageSize = ws.PageSize
 	if data.PageSize <= 0 { data.PageSize = 50 }
+	data.TMDBMissing = strings.TrimSpace(ws.TMDBAPIKey) == ""
 	dashboardTemplate.Execute(w, data)
 }
 
@@ -4433,6 +4461,7 @@ func (s *Server) handleIndexers(w http.ResponseWriter, r *http.Request) {
 	data.JackettURL = s.JackettURL
 	data.JackettAPIKey = s.JackettAPIKey
 	data.JackettAdminPassword = s.JackettAdminPassword
+	data.JackettInstalled = s.jackettInstalled()
 	s.jackettCacheMu.Lock()
 	data.JackettLibrary = s.jackettCache
 	s.jackettCacheMu.Unlock()
@@ -5172,6 +5201,13 @@ func resolveDataFile(name string) string {
 // a "jackett" folder beside the database, so a single data volume carries both.
 func (s *Server) jackettInstallDir() string {
 	return jackett.InstallDir(s.dataDir())
+}
+
+// jackettInstalled reports whether a built-in Jackett executable exists. The
+// settings page uses it to show install or uninstall, never both at once.
+func (s *Server) jackettInstalled() bool {
+	_, err := os.Stat(filepath.Join(s.jackettInstallDir(), "jackett"))
+	return err == nil
 }
 
 // applyJackettSettings stores Jackett connection details in memory and persists

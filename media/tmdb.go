@@ -2,7 +2,9 @@ package media
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -16,6 +18,34 @@ type TMDBClient struct {
 	apiKey string
 	http   *http.Client
 	cache  sync.Map
+}
+
+// TMDBError is returned when TMDB answers with an HTTP error status.
+type TMDBError struct {
+	StatusCode    int
+	StatusMessage string
+}
+
+func (e *TMDBError) Error() string {
+	if e.StatusMessage != "" {
+		return fmt.Sprintf("TMDB HTTP %d: %s", e.StatusCode, e.StatusMessage)
+	}
+	return fmt.Sprintf("TMDB HTTP %d", e.StatusCode)
+}
+
+// IsTMDBKeyError reports whether err means the API key is missing or was
+// rejected by TMDB. Callers use this to guide the user to configure a valid
+// key instead of treating the answer as an empty catalog or a generic failure.
+func IsTMDBKeyError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var te *TMDBError
+	if errors.As(err, &te) {
+		return te.StatusCode == http.StatusUnauthorized || te.StatusCode == http.StatusForbidden
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "api key") || strings.Contains(msg, "not configured")
 }
 
 // TMDBResult is a search or detail result from TMDB.
@@ -123,6 +153,28 @@ func NewTMDBClient(apiKey string) *TMDBClient {
 	}
 }
 
+// getJSON performs a TMDB GET and decodes the JSON body into dst.
+//
+// A non-2xx status is reported as *TMDBError carrying TMDB's own status_message.
+// Decoding the error body anyway would silently yield an empty list, which the
+// discover page shows as "nothing here" — wrong when the key is simply invalid.
+func (c *TMDBClient) getJSON(endpoint string, dst interface{}) error {
+	resp, err := c.http.Get(endpoint)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		var body struct {
+			StatusMessage string `json:"status_message"`
+		}
+		// Best effort: the status code alone is enough to report the error.
+		_ = json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&body)
+		return &TMDBError{StatusCode: resp.StatusCode, StatusMessage: body.StatusMessage}
+	}
+	return json.NewDecoder(resp.Body).Decode(dst)
+}
+
 var tmdbProxyURL string
 
 // SetTMDBProxy sets the HTTP proxy for TMDB API calls.
@@ -176,14 +228,8 @@ func (c *TMDBClient) searchTV(query string) ([]TMDBResult, error) {
 	params.Set("language", "zh-CN")
 
 	reqURL := "https://api.themoviedb.org/3/search/tv?" + params.Encode()
-	resp, err := c.http.Get(reqURL)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
 	var r tmdbSearchResp
-	if err := json.NewDecoder(resp.Body).Decode(&r); err != nil {
+	if err := c.getJSON(reqURL, &r); err != nil {
 		return nil, err
 	}
 	for i := range r.Results {
@@ -199,14 +245,8 @@ func (c *TMDBClient) searchMulti(query string) ([]TMDBResult, error) {
 	params.Set("language", "zh-CN")
 
 	reqURL := "https://api.themoviedb.org/3/search/multi?" + params.Encode()
-	resp, err := c.http.Get(reqURL)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
 	var r tmdbSearchResp
-	if err := json.NewDecoder(resp.Body).Decode(&r); err != nil {
+	if err := c.getJSON(reqURL, &r); err != nil {
 		return nil, err
 	}
 	return r.Results, nil
@@ -267,14 +307,8 @@ func (c *TMDBClient) GetDetail(tmdbID int, mediaType string) (*TMDBResult, error
 		detailURL = fmt.Sprintf("https://api.themoviedb.org/3/movie/%d?%s", tmdbID, params.Encode())
 	}
 
-	resp, err := c.http.Get(detailURL)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
 	var detail TMDBResult
-	if err := json.NewDecoder(resp.Body).Decode(&detail); err != nil {
+	if err := c.getJSON(detailURL, &detail); err != nil {
 		return nil, err
 	}
 	detail.MediaType = mediaType
@@ -288,10 +322,16 @@ func (c *TMDBClient) GetDetail(tmdbID int, mediaType string) (*TMDBResult, error
 var DefaultTMDB *TMDBClient
 
 // InitTMDB configures the global TMDB client.
+//
+// An empty key clears the client: keeping the old one would leave the discover
+// page working with a key the settings page no longer shows.
 func InitTMDB(apiKey string) {
-	if apiKey != "" {
-		DefaultTMDB = NewTMDBClient(apiKey)
+	apiKey = strings.TrimSpace(apiKey)
+	if apiKey == "" {
+		DefaultTMDB = nil
+		return
 	}
+	DefaultTMDB = NewTMDBClient(apiKey)
 }
 
 // SearchAll searches both movies and TV shows from TMDB, returning top results.
@@ -306,13 +346,10 @@ func (c *TMDBClient) SearchAll(query string) (movies, tvShows []TMDBResult, err 
 	params.Set("language", "zh-CN")
 
 	movieURL := "https://api.themoviedb.org/3/search/movie?" + params.Encode()
-	resp, err := c.http.Get(movieURL)
-	if err != nil {
+	var mr tmdbSearchResp
+	if err := c.getJSON(movieURL, &mr); err != nil {
 		return nil, nil, err
 	}
-	var mr tmdbSearchResp
-	json.NewDecoder(resp.Body).Decode(&mr)
-	resp.Body.Close()
 	for i := range mr.Results {
 		mr.Results[i].MediaType = "movie"
 	}
@@ -323,13 +360,15 @@ func (c *TMDBClient) SearchAll(query string) (movies, tvShows []TMDBResult, err 
 
 	// Search TV
 	tvURL := "https://api.themoviedb.org/3/search/tv?" + params.Encode()
-	resp, err = c.http.Get(tvURL)
-	if err != nil {
+	var tr tmdbSearchResp
+	if err := c.getJSON(tvURL, &tr); err != nil {
+		if IsTMDBKeyError(err) {
+			// A rejected key is not a partial result: returning the movies
+			// alone would look like the catalogue only has films.
+			return nil, nil, err
+		}
 		return movies, nil, nil // movies still ok
 	}
-	var tr tmdbSearchResp
-	json.NewDecoder(resp.Body).Decode(&tr)
-	resp.Body.Close()
 	for i := range tr.Results {
 		tr.Results[i].MediaType = "tv"
 	}
@@ -581,17 +620,8 @@ func (c *TMDBClient) Discover(q DiscoverQuery) ([]TMDBResult, error) {
 		endpoint = "https://api.themoviedb.org/3/trending/" + q.MediaType + "/week?" + params.Encode()
 	}
 
-	resp, err := c.http.Get(endpoint)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("TMDB returned HTTP %d", resp.StatusCode)
-	}
-
 	var sr tmdbSearchResp
-	if err := json.NewDecoder(resp.Body).Decode(&sr); err != nil {
+	if err := c.getJSON(endpoint, &sr); err != nil {
 		return nil, err
 	}
 	for i := range sr.Results {
@@ -617,13 +647,10 @@ func (c *TMDBClient) TrendingPage(page int) (movies, tvShows []TMDBResult, err e
 
 	// Trending movies
 	movieURL := "https://api.themoviedb.org/3/trending/movie/week?" + params.Encode()
-	resp, err := c.http.Get(movieURL)
-	if err != nil {
+	var mr tmdbSearchResp
+	if err := c.getJSON(movieURL, &mr); err != nil {
 		return nil, nil, err
 	}
-	var mr tmdbSearchResp
-	json.NewDecoder(resp.Body).Decode(&mr)
-	resp.Body.Close()
 	for i := range mr.Results {
 		mr.Results[i].MediaType = "movie"
 	}
@@ -634,13 +661,13 @@ func (c *TMDBClient) TrendingPage(page int) (movies, tvShows []TMDBResult, err e
 
 	// Trending TV
 	tvURL := "https://api.themoviedb.org/3/trending/tv/week?" + params.Encode()
-	resp, err = c.http.Get(tvURL)
-	if err != nil {
+	var tr tmdbSearchResp
+	if err := c.getJSON(tvURL, &tr); err != nil {
+		if IsTMDBKeyError(err) {
+			return nil, nil, err
+		}
 		return movies, nil, nil
 	}
-	var tr tmdbSearchResp
-	json.NewDecoder(resp.Body).Decode(&tr)
-	resp.Body.Close()
 	for i := range tr.Results {
 		tr.Results[i].MediaType = "tv"
 	}

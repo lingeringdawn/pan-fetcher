@@ -294,8 +294,10 @@ func TestIndexersPageRenders(t *testing.T) {
 		t.Fatalf("unexpected status: %d", rec.Code)
 	}
 	body := rec.Body.String()
-	// The setup panel and its actions must be present.
-	for _, want := range []string{"jk-setup-body", "jkDiscover()", "jkInstall()"} {
+	// The setup panel and its actions must be present. Installing is a Settings
+	// action: the indexers page links there instead of calling jkInstall(),
+	// which is only defined in the settings page script block.
+	for _, want := range []string{"jk-setup-body", "jkDiscover()", "/settings#jackett"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("indexers page missing %q", want)
 		}
