@@ -416,14 +416,74 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
     input:hover, textarea:hover, select:hover { border-color: var(--line-strong); }
     input:focus-visible, textarea:focus-visible, select:focus-visible,
     input:focus, textarea:focus, select:focus { outline: none; border-color: var(--accent); box-shadow: var(--focus-ring); }
-    input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); cursor: pointer; }
     textarea { min-height: 100px; resize: vertical; }
+    /* Selects: replace the native arrow with a consistent chevron. */
+    select {
+      -webkit-appearance: none; appearance: none;
+      padding-right: 30px;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%235f6874' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+      background-repeat: no-repeat;
+      background-position: right 9px center;
+      cursor: pointer;
+    }
+    /* Checkboxes and radios: drawn in CSS so they look the same everywhere
+       instead of inheriting the browser's native control. */
+    input[type="checkbox"], input[type="radio"] {
+      -webkit-appearance: none; appearance: none;
+      flex: 0 0 auto;
+      width: 18px !important; height: 18px !important;
+      margin: 0 !important;
+      padding: 0;
+      border: 1.5px solid rgba(16, 24, 40, 0.30);
+      border-radius: 5px;
+      background: #fff;
+      display: inline-block;
+      position: relative;
+      vertical-align: -0.2em;
+      cursor: pointer;
+      transition: background .12s, border-color .12s, box-shadow .12s;
+    }
+    input[type="radio"] { border-radius: 50%; }
+    input[type="checkbox"]:hover, input[type="radio"]:hover { border-color: var(--accent); }
+    input[type="checkbox"]:checked { background: var(--accent); border-color: var(--accent); }
+    input[type="checkbox"]:checked::after {
+      content: ""; position: absolute; left: 5px; top: 1px;
+      width: 5px; height: 10px;
+      border: solid #fff; border-width: 0 2px 2px 0;
+      transform: rotate(45deg);
+    }
+    input[type="radio"]:checked { border-color: var(--accent); }
+    input[type="radio"]:checked::after {
+      content: ""; position: absolute; inset: 3px; border-radius: 50%; background: var(--accent);
+    }
+    input[type="checkbox"]:focus-visible, input[type="radio"]:focus-visible {
+      outline: none; box-shadow: var(--focus-ring);
+    }
+    /* Toggle switches: a checkbox inside a label.switch. */
+    .switch > input[type="checkbox"] {
+      width: 38px !important; height: 22px !important;
+      border-radius: 999px;
+      border: 1px solid transparent;
+      background: rgba(16, 24, 40, 0.20);
+    }
+    .switch > input[type="checkbox"]:hover { background: rgba(16, 24, 40, 0.28); }
+    .switch > input[type="checkbox"]::after {
+      content: ""; position: absolute; left: 2px; top: 2px;
+      width: 16px; height: 16px; border-radius: 50%;
+      background: #fff; border: 0; transform: none;
+      box-shadow: 0 1px 3px rgba(16, 24, 40, 0.28);
+      transition: transform .18s var(--ease);
+    }
+    .switch > input[type="checkbox"]:checked { background: var(--accent); border-color: transparent; }
+    .switch > input[type="checkbox"]:checked::after { transform: translateX(16px); border: 0; }
+    fieldset { border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; margin: 0 0 14px; background: rgba(255, 255, 255, 0.42); }
+    legend { padding: 0 8px; font-weight: 600; }
     button {
       margin-top: 10px;
       border: 1px solid transparent;
       border-radius: 8px;
       padding: 7px 14px;
-      background: var(--accent);
+      background: linear-gradient(180deg, #1b79c9 0%, #0f6cbd 100%);
       color: #fff;
       font: inherit;
       font-size: 13.5px;
@@ -431,8 +491,8 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
       cursor: pointer;
       transition: background .15s, box-shadow .15s, transform .06s var(--ease), filter .15s;
     }
-    button:hover { background: var(--accent-hover); box-shadow: 0 2px 8px rgba(15, 108, 189, 0.22); }
-    button:active { transform: scale(.985); }
+    button:hover { filter: brightness(1.06); box-shadow: 0 2px 8px rgba(15, 108, 189, 0.22); }
+    button:active { transform: scale(.985); filter: brightness(.94); }
     button:focus-visible { outline: none; box-shadow: var(--focus-ring); }
     button:disabled { opacity: .5; cursor: not-allowed; box-shadow: none; }
     button.secondary { background: var(--accent-2); }
@@ -3424,7 +3484,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
           <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:10px;padding-top:10px;border-top:1px solid var(--line);">
             <button type="button" id="check-update-btn" onclick="checkUpdate()" style="margin:0;padding:6px 14px;font-size:13px;background:var(--accent-2);">{{index .T "update_check_btn"}}</button>
             <span id="update-status" style="font-size:12px;color:var(--muted);"></span>
-            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:13px;margin:0 0 0 auto;">
+            <label class="switch" style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:13px;margin:0 0 0 auto;">
               <input type="checkbox" name="auto_update" value="1" style="width:auto;margin:0;"{{if .AutoUpdate}} checked{{end}}>{{index .T "update_auto_label"}}
             </label>
           </div>
@@ -3467,7 +3527,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
             <!-- Marks that this fieldset was part of the submission, so an
                  unchecked box below is read as "off" rather than "not sent". -->
             <input type="hidden" name="search_settings_submitted" value="1">
-            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:13px;margin:0;">
+            <label class="switch" style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:13px;margin:0;">
               <input type="checkbox" name="filter_search_title" value="1" style="width:auto;margin:0;"{{if .FilterSearchTitle}} checked{{end}}>{{index .T "filter_search_title_label"}}
             </label>
             <div class="hint" style="font-size:11px;margin-top:4px;">{{index .T "filter_search_title_hint"}}</div>
@@ -3503,7 +3563,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
           <!-- Log push stays a toggle rather than an event subscription: it is
                a throttled stream (one line per second), not a discrete event. -->
           <div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--line);">
-            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:13px;margin:0;">
+            <label class="switch" style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:13px;margin:0;">
               <input type="checkbox" name="notify_log" value="1" style="width:auto;margin:0;"{{if .NotifyLog}} checked{{end}}>{{index .T "notify_log"}}
             </label>
             <div class="hint" style="font-size:11px;margin-top:4px;">{{index .T "notify_log_hint"}}</div>

@@ -63,3 +63,36 @@ func TestModernThemeTokens(t *testing.T) {
 		}
 	}
 }
+
+// TestModernFormControlStyles pins the custom-drawn form controls: checkboxes,
+// radio buttons, toggle switches, select chevrons and gradient buttons.
+func TestModernFormControlStyles(t *testing.T) {
+	src := readSource(t, templateSourceFile)
+	for _, want := range []string{
+		`input[type="checkbox"]:checked::after`,
+		`input[type="radio"]:checked::after`,
+		`.switch > input[type="checkbox"] {`,
+		`.switch > input[type="checkbox"]:checked::after`,
+		`-webkit-appearance: none; appearance: none;`,
+		`background-position: right 9px center;`,
+		`background: linear-gradient(180deg, #1b79c9 0%, #0f6cbd 100%);`,
+		`button:hover { filter: brightness(1.06);`,
+		`button:active { transform: scale(.985); filter: brightness(.94); }`,
+	} {
+		if !strings.Contains(src, want) {
+			t.Errorf("modern form-control style missing %q", want)
+		}
+	}
+	if n := strings.Count(src, `class="switch"`); n != 3 {
+		t.Errorf("want 3 switch labels (auto_update, filter_search_title, notify_log), got %d", n)
+	}
+	for _, name := range []string{`name="auto_update"`, `name="filter_search_title"`, `name="notify_log"`} {
+		i := strings.Index(src, name)
+		if i < 0 {
+			t.Fatalf("%s not found", name)
+		}
+		if !strings.Contains(src[i-200:i], `class="switch"`) {
+			t.Errorf("%s should sit inside a label.switch", name)
+		}
+	}
+}
