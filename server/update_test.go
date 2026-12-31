@@ -214,12 +214,12 @@ func TestIndexersPageRendersWithActiveList(t *testing.T) {
 	}
 
 	for _, mark := range []string{
-		"apiPost",             // the script block after the table
-		"renderJKSetup",       // setup panel renderer
-		"Jackett 索引器库",      // the async library panel
-		"showJKAddModal",      // add-to-library modal
-		"jk-setup-body",       // setup panel target
-		"updateBrowseModal",   // also defined inside the range
+		"apiPost",              // the script block after the table
+		"renderJKSetup",        // setup panel renderer
+		"Jackett 索引器库",         // the async library panel
+		"showJKAddModal",       // add-to-library modal
+		"jk-setup-body",        // setup panel target
+		"updateBrowseModal",    // also defined inside the range
 		"jkDeactivate('dmhy')", // the button that used to abort rendering
 	} {
 		if !strings.Contains(out, mark) {
@@ -289,9 +289,9 @@ func TestPasswordLoadsAfterWorkingDirectoryChange(t *testing.T) {
 func TestInitDataDirResolvesSidecars(t *testing.T) {
 	dir := t.TempDir()
 
-	savedDir, savedDedup, savedRSS, savedSearch := dataDir, dedupCachePath, rssJsonPath, searchCacheFile
+	savedDir, savedDedup, savedRSS := dataDir, dedupCachePath, rssJsonPath
 	t.Cleanup(func() {
-		dataDir, dedupCachePath, rssJsonPath, searchCacheFile = savedDir, savedDedup, savedRSS, savedSearch
+		dataDir, dedupCachePath, rssJsonPath = savedDir, savedDedup, savedRSS
 	})
 
 	got := InitDataDir(filepath.Join(dir, "db.sqlite"))
@@ -299,9 +299,8 @@ func TestInitDataDirResolvesSidecars(t *testing.T) {
 		t.Errorf("InitDataDir returned %q, want %q", got, dir)
 	}
 	for name, path := range map[string]string{
-		"dedupCachePath":  dedupCachePath,
-		"rssJsonPath":     rssJsonPath,
-		"searchCacheFile": searchCacheFile,
+		"dedupCachePath": dedupCachePath,
+		"rssJsonPath":    rssJsonPath,
 	} {
 		if filepath.Dir(path) != dir {
 			t.Errorf("%s = %q, want it under %q", name, path, dir)

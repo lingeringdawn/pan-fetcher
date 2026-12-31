@@ -165,19 +165,18 @@ type dashboardData struct {
 	Cookies       string
 	SearchQuery   string
 	SearchKeyword string
-	SearchResults []indexer.SearchResult
-	SearchTotal   int
 	PageSize      int
 	SearchErrors  map[string]string
-	AllTagsJSON   template.JS // JSON of all unique tags from full search results
-	AllGroupsJSON template.JS // JSON of all validated group names from full search results
 	SearchSort     string
 	// SearchSortDir is "asc" / "desc" while a column sort is active and "" in
 	// the "取消排序" state.
 	SearchSortDir  string
 	SearchIndexers []string
-	RssURL         string
-	SavedSearches  []savedSearch
+	// SearchPayloadJSON is the complete result set of the last search, embedded
+	// for the browser-side cache. Empty on a plain GET (the page then restores
+	// its own per-tab snapshot from sessionStorage).
+	SearchPayloadJSON template.JS
+	SavedSearches     []savedSearch
 	IndexerList    []indexer.IndexerInfo
 	JackettLibrary []jackett.IndexerInfo
 	DedupEntries   []dedupEntry
@@ -225,97 +224,6 @@ var Version = ""
 
 var rssJsonPath = "rss.json"
 
-// searchCache holds results for incremental loading
-var (
-	searchCacheMu   sync.Mutex
-	searchCache     []indexer.SearchResult // filtered by current keyword
-	searchCacheFull []indexer.SearchResult // all results, never filtered (sorted for display)
-	// searchCacheOriginal is the merge order before any column sort. "取消排序"
-	// restores it, and every later sort is applied to a copy of it rather than
-	// to an already-sorted slice.
-	searchCacheOriginal []indexer.SearchResult
-	searchCtx           searchContext
-	filterKeyword       string // the keyword currently applied to searchCache
-)
-
-// searchCacheFile is resolved against dataDir at startup so that the cache
-// survives a self-update restart (see resolveDataFile).
-var searchCacheFile = "search-cache.json"
-
-type persistedSearch struct {
-	Query     string                 `json:"query"`
-	Sort      string                 `json:"sort"`
-	SortDir   string                 `json:"sort_dir,omitempty"`
-	Indexers  []string               `json:"indexers"`
-	Keyword   string                 `json:"keyword"`
-	PageSize  int                    `json:"page_size"`
-	Results   []indexer.SearchResult `json:"results"`
-}
-
-func saveSearchCache() {
-	searchCacheMu.Lock()
-	defer searchCacheMu.Unlock()
-	// Results stores the unsorted merge order on purpose: the sort state is
-	// saved next to it, so a reload can re-apply any direction and the
-	// "取消排序" state still has the original order available.
-	ps := persistedSearch{
-		Query:    searchCtx.Query,
-		Sort:     searchCtx.Sort,
-		SortDir:  searchCtx.SortDir,
-		Indexers: searchCtx.Indexers,
-		Keyword:  filterKeyword,
-		PageSize: searchCtx.PageSize,
-		Results:  searchCacheOriginal,
-	}
-	b, _ := json.MarshalIndent(ps, "", "  ")
-	os.WriteFile(searchCacheFile, b, 0644)
-}
-
-func loadSearchCache() *persistedSearch {
-	b, err := os.ReadFile(searchCacheFile)
-	if err != nil {
-		return nil
-	}
-	var ps persistedSearch
-	if err := json.Unmarshal(b, &ps); err != nil {
-		return nil
-	}
-	if len(ps.Results) == 0 {
-		return nil
-	}
-	// Older cache files only stored a field name; default its direction the
-	// same way the search handler does.
-	ps.Sort, ps.SortDir = normalizeSearchSort(ps.Sort, ps.SortDir)
-	// Restore globals. The persisted results are the unsorted merge order; the
-	// displayed cache is rebuilt from it according to the saved sort state.
-	searchCacheMu.Lock()
-	searchCacheOriginal = ps.Results
-	full := append([]indexer.SearchResult(nil), ps.Results...)
-	indexer.SortResultsDir(full, ps.Sort, ps.SortDir)
-	searchCacheFull = full
-	searchCache = applyKeywordFilter(searchCacheFull, ps.Keyword)
-	filterKeyword = ps.Keyword
-	searchCtx = searchContext{
-		Query:    ps.Query,
-		Sort:     ps.Sort,
-		SortDir:  ps.SortDir,
-		Indexers: ps.Indexers,
-		NextPage: 2,
-		PageSize: ps.PageSize,
-	}
-	searchCacheMu.Unlock()
-	return &ps
-}
-
-type searchContext struct {
-	Query     string
-	Sort      string
-	SortDir   string   // "asc" / "desc"; empty while no column sort is active
-	Indexers  []string // includes "jackett:xxx" prefixed
-	NextPage  int      // next page to fetch (2, 3, ...)
-	PageSize  int      // items per display page
-	Exhausted bool
-}
 // dataDir anchors every runtime file. SetDataDir must be called during startup
 // (it is derived from the database path); the default keeps relative behaviour
 // for tests and for a bare `pan-fetcher server` run in the data directory.
@@ -1820,8 +1728,6 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/settings/check-update", s.authCheck(s.handleCheckUpdate))
 	mux.HandleFunc("/settings/update", s.authCheck(s.handleDoUpdate))
 	mux.HandleFunc("/search", s.authCheck(s.handleSearch))
-	mux.HandleFunc("/search/more", s.authCheck(s.handleSearchMore))
-	mux.HandleFunc("/search/clear-cache", s.authCheck(s.handleSearchClearCache))
 	mux.HandleFunc("/discover", s.authCheck(s.handleDiscover))
 	mux.HandleFunc("/indexers", s.authCheck(s.handleIndexers))
 	mux.HandleFunc("/indexers/jackett", s.authCheck(s.handleJackettList))
@@ -4268,38 +4174,10 @@ func (s *Server) handleDiscover(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 	data := s.pageData("", "")
 	data.Page = "search"
-
-	// Restore previous search results on GET (page load / refresh)
-	if r.Method != http.MethodPost {
-		if ps := loadSearchCache(); ps != nil {
-			data.SearchQuery = ps.Query
-			data.SearchKeyword = ps.Keyword
-			data.SearchSort = ps.Sort
-			data.SearchSortDir = ps.SortDir
-			data.SearchIndexers = ps.Indexers
-			data.PageSize = ps.PageSize
-			if data.PageSize <= 0 { data.PageSize = 50 }
-			data.SearchTotal = len(searchCache)
-			data.AllTagsJSON = buildAllTagsJSON(searchCacheFull)
-			data.AllGroupsJSON = buildAllGroupsJSON(searchCacheFull)
-			if len(searchCache) > data.PageSize {
-				data.SearchResults = searchCache[:data.PageSize]
-			} else {
-				data.SearchResults = searchCache
-			}
-			// Ensure formatted fields for display (not persisted in cache)
-			for i := range data.SearchResults {
-				if data.SearchResults[i].SizeFmt == "" {
-					data.SearchResults[i].SizeFmt = formatSize(data.SearchResults[i].Size)
-				}
-				if data.SearchResults[i].DateFmt == "" && !data.SearchResults[i].PublishDate.IsZero() {
-					data.SearchResults[i].DateFmt = data.SearchResults[i].PublishDate.Format("2006-01-02 15:04")
-				}
-			}
-			if ps.Query != "" {
-				data.RssURL = buildRssURL(s.Port, ps.Query, ps.Indexers)
-			}
-		}
+	ws := s.loadWebSettings()
+	pageSize := ws.PageSize
+	if pageSize <= 0 {
+		pageSize = 50
 	}
 
 	// Populate the indexer filter checkboxes from Jackett's activated indexers.
@@ -4344,9 +4222,9 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		// Parse filters. No sort field (the "取消排序" state of the column
-		// headers) keeps the merged indexers' order; a field without a direction
-		// defaults to descending so old links and saved searches keep working.
+		// Parse filters. A sort field without a direction defaults to descending;
+		// the selection is only the initial display state of the browser-side
+		// cache, where all later sorting/filtering/paging happens.
 		sortBy, sortDir := parseSearchSort(r)
 		keyword := strings.TrimSpace(r.FormValue("keyword"))
 		indexers := r.Form["indexer"]
@@ -4417,18 +4295,11 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		}
 		data.SearchQuery = q
 		data.SearchKeyword = keyword
-
 		data.SearchSort = sortBy
 		data.SearchSortDir = sortDir
 		data.SearchIndexers = indexers
 		data.SearchErrors = se.Errors
 
-		// Cache all results, display first page
-		ws := s.loadWebSettings()
-		pageSize := ws.PageSize
-		if pageSize <= 0 {
-			pageSize = 50
-		}
 		// Drop results whose title does not contain the query before anything
 		// else looks at them, so paging, counts and tags all describe the same
 		// set the user sees.
@@ -4439,247 +4310,40 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 				log.Printf("[search] title filter dropped %d/%d results for %q", dropped, before, q)
 			}
 		}
-		searchCacheMu.Lock()
-		searchCacheFull = dedupSlice(se.Results, nil)
-		// Extract group from first [...] or 【...】 in title (with validation)
+
+		// Deduplicate and derive the group once. Everything after this — column
+		// sorting, keyword filtering, paging — is done by the browser on the
+		// complete result set embedded in the page (see search_payload.go), so
+		// there is no shared server-side cache and no global lock to contend on.
+		results := dedupSlice(se.Results, nil)
 		groupRe := regexp.MustCompile(`^[[【]([^\]】]{1,40})[\]】]`)
-		for i := range searchCacheFull {
-			if searchCacheFull[i].Group == "" {
-				if m := groupRe.FindStringSubmatch(searchCacheFull[i].Title); m != nil {
+		for i := range results {
+			if results[i].Group == "" {
+				if m := groupRe.FindStringSubmatch(results[i].Title); m != nil {
 					g := strings.TrimSpace(m[1])
-					if isValidGroup(g) { searchCacheFull[i].Group = g }
+					if isValidGroup(g) {
+						results[i].Group = g
+					}
 				}
 			}
 		}
-		// Remember the merge order before sorting so "取消排序" can restore it.
-		searchCacheOriginal = append([]indexer.SearchResult(nil), searchCacheFull...)
-		indexer.SortResultsDir(searchCacheFull, sortBy, sortDir)
-		// Apply keyword filter onto searchCache (working set)
-		searchCache = applyKeywordFilter(searchCacheFull, keyword)
-		filterKeyword = keyword
-		searchCtx = searchContext{
-			Query:    q,
-			Sort:     sortBy,
-			SortDir:  sortDir,
-			Indexers: indexers,
-			NextPage: 2,
-			PageSize: pageSize,
-		}
-		searchCacheMu.Unlock()
+
 		data.PageSize = pageSize
-		data.SearchTotal = len(searchCache)
-		// Build tag/group JSON from FULL cache (all results, not just filtered)
-		data.AllTagsJSON = buildAllTagsJSON(searchCacheFull)
-		data.AllGroupsJSON = buildAllGroupsJSON(searchCacheFull)
-		if len(searchCache) > pageSize {
-			data.SearchResults = searchCache[:pageSize]
-		} else {
-			data.SearchResults = searchCache
-		}
-		// Auto-build RSS URL for subscription (local aggregated feed)
-		if q != "" {
-			data.RssURL = buildRssURL(s.Port, q, indexers)
-		}
-		// Persist search results for next page load
-		saveSearchCache()
-	}
-	dashboardTemplate.Execute(w, data)
-}
-
-func (s *Server) handleSearchMore(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	if err := r.ParseForm(); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	offset, _ := strconv.Atoi(r.FormValue("offset"))
-	keyword := strings.TrimSpace(r.FormValue("keyword"))
-	sortBy, sortDir := parseSearchSort(r)
-
-	type apiResult struct {
-		Title       string `json:"title"`
-		MagnetURL   string `json:"magnet_url,omitempty"`
-		PageURL     string `json:"page_url,omitempty"`
-		SizeFmt     string `json:"size"`
-		Seeders     int    `json:"seeders"`
-		IndexerName string `json:"indexer"`
-		DateFmt     string `json:"date"`
-		Group       string `json:"group,omitempty"`
-	}
-
-	searchCacheMu.Lock()
-	ctx := searchCtx
-	pageSize := ctx.PageSize
-	if pageSize <= 0 {
-		pageSize = 50
-	}
-	changed := false
-	// If keyword changed, re-filter from full cache
-	if keyword != filterKeyword {
-		if keyword == "" {
-			searchCache = searchCacheFull
-		} else {
-			searchCache = applyKeywordFilter(searchCacheFull, keyword)
-		}
-		filterKeyword = keyword
-		changed = true
-	}
-	// If the sort selection changed, re-sort a fresh copy of the original
-	// merge order and re-apply the keyword filter. Sorting the already-sorted
-	// slice (as this used to) could not bring "取消排序" back to the original
-	// order, and an empty sort now names that state explicitly.
-	if sortBy != ctx.Sort || sortDir != ctx.SortDir {
-		sortedFull := append([]indexer.SearchResult(nil), searchCacheOriginal...)
-		indexer.SortResultsDir(sortedFull, sortBy, sortDir)
-		searchCacheFull = sortedFull
-		// Re-apply keyword filter on newly sorted cache
-		if filterKeyword == "" {
-			searchCache = searchCacheFull
-		} else {
-			searchCache = applyKeywordFilter(searchCacheFull, filterKeyword)
-		}
-		ctx.Sort = sortBy
-		ctx.SortDir = sortDir
-		changed = true
-	}
-	// Keep the context in step: later page requests read the current sort state
-	// from it, not from the state the first search was made with.
-	searchCtx = ctx
-	cached := searchCache
-	searchCacheMu.Unlock()
-	if changed {
-		// Column sorting and chip filtering go through /search/more, not a full
-		// search. Without this the persisted cache still described the previous
-		// sort state and a page refresh reverted it.
-		saveSearchCache()
-	}
-
-	// Return up to pageSize items from the cache (skip offset items)
-	skip := offset
-	var results []apiResult
-	for _, r := range cached {
-		if skip > 0 {
-			skip--
-			continue
-		}
-		if len(results) >= pageSize {
-			break
-		}
-		item := apiResult{
-			Title:       r.Title,
-			MagnetURL:   r.MagnetURL,
-			PageURL:     r.PageURL,
-			SizeFmt:     formatSize(r.Size),
-			Seeders:     r.Seeders,
-			IndexerName: r.IndexerName,
-			Group:       r.Group,
-		}
-		if r.DateFmt != "" {
-			item.DateFmt = r.DateFmt
-		} else if !r.PublishDate.IsZero() {
-			item.DateFmt = r.PublishDate.Format("2006-01-02 15:04")
-		}
-		results = append(results, item)
-	}
-
-	done := offset+len(results) >= len(cached)
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]interface{}{
-		"results":    results,
-		"done":       done,
-		"total":      len(cached),
-		"all_tags":   buildAllTagsList(cached),
-		"all_groups": buildAllGroupsList(cached),
-	})
-}
-
-func (s *Server) handleSearchClearCache(w http.ResponseWriter, r *http.Request) {
-	os.Remove(searchCacheFile)
-	searchCacheMu.Lock()
-	searchCache = nil
-	searchCacheFull = nil
-	searchCacheOriginal = nil
-	filterKeyword = ""
-	searchCacheMu.Unlock()
-	w.WriteHeader(http.StatusOK)
-}
-
-// searchNextPage fetches the next page of results from Jackett.
-func (s *Server) searchNextPage(ctx searchContext) []indexer.SearchResult {
-	log.Printf("[search] fetching page %d for %q (indexers: %v)", ctx.NextPage, ctx.Query, ctx.Indexers)
-	if !s.jackettConfigured() {
-		return nil
-	}
-
-	// Normalise selection: context IDs may carry the "jackett:" prefix.
-	selectedLower := make(map[string]bool, len(ctx.Indexers))
-	for _, id := range ctx.Indexers {
-		id = strings.ToLower(strings.TrimPrefix(id, "jackett:"))
-		if id != "" {
-			selectedLower[id] = true
-		}
-	}
-
-	s.jackettActiveMu.Lock()
-	s.loadJackettEnabled()
-	jackettActiveSet := make(map[string]bool)
-	for id := range s.jackettActive {
-		jackettActiveSet[id] = true
-	}
-	s.jackettActiveMu.Unlock()
-
-	// Jackett's Torznab API pages in fixed steps, which must match the limit
-	// jackett.Search requests.
-	const jackettPageSize = jackett.SearchLimit
-	offset := (ctx.NextPage - 1) * jackettPageSize
-
-	outcome := s.searchJackettSelected(ctx.Indexers, ctx.Query, offset)
-	for id, msg := range outcome.Errors {
-		log.Printf("[search] page %d Jackett error (%s): %s", ctx.NextPage, id, msg)
-	}
-	if outcome.Succeeded == 0 && len(outcome.Errors) > 0 {
-		return nil
-	}
-
-	all := make([]indexer.SearchResult, 0, len(outcome.Results))
-	for _, r := range outcome.Results {
-		trackerLower := strings.ToLower(r.Tracker)
-		if len(selectedLower) == 0 {
-			if !jackettActiveSet[trackerLower] {
-				continue
-			}
-		} else if !selectedLower[trackerLower] {
-			continue
-		}
-		var pubDate time.Time
-		if r.PublishDate != "" {
-			pubDate, _ = time.Parse(time.RFC1123Z, r.PublishDate)
-			if pubDate.IsZero() {
-				pubDate, _ = time.Parse(time.RFC1123, r.PublishDate)
-			}
-		}
-		all = append(all, indexer.SearchResult{
-			Title:       r.Title,
-			MagnetURL:   r.MagnetURI,
-			PageURL:     r.Link,
-			Size:        r.Size,
-			SizeFmt:     formatSize(r.Size),
-			DateFmt:     formatJackettDate(r.PublishDate),
-			Seeders:     r.Seeders,
-			Leechers:    r.Peers,
-			IndexerID:   r.Tracker,
-			IndexerName: r.TrackerName,
-			PublishDate: pubDate,
+		data.SearchPayloadJSON = buildSearchPayloadJSON(searchPayload{
+			Query:     q,
+			Keyword:   keyword,
+			Sort:      sortBy,
+			SortDir:   sortDir,
+			PageSize:  pageSize,
+			Indexers:  indexers,
+			AllTags:   buildAllTagsList(results),
+			AllGroups: buildAllGroupsList(results),
+			Results:   searchItems(results),
 		})
 	}
-
-	log.Printf("[search] page %d returned %d results", ctx.NextPage, len(all))
-	return dedupSlice(all, nil)
+	data.PageSize = pageSize
+	dashboardTemplate.Execute(w, data)
 }
-
 
 // ---------- indexer management ----------
 
@@ -5459,7 +5123,6 @@ func InitDataDir(dbPath string) string {
 	// Re-resolve the package-level paths that were captured at init time.
 	dedupCachePath = resolveDataFile("dedup-cache.json")
 	rssJsonPath = resolveDataFile("rss.json")
-	searchCacheFile = resolveDataFile("search-cache.json")
 	issuesPath = resolveDataFile("issues.json")
 	indexerHealthPath = resolveDataFile("indexer-health.json")
 	return dataDir
@@ -6038,8 +5701,6 @@ func (s *Server) pageDataWithCache(page, message, errMsg string) dashboardData {
 		Error:       errMsg,
 		Lang:        lang,
 		T:           langMap(lang),
-		AllTagsJSON:   template.JS("[]"),
-		AllGroupsJSON: template.JS("[]"),
 	}
 	data.PageSize = ws.PageSize
 	if data.PageSize <= 0 { data.PageSize = 50 }

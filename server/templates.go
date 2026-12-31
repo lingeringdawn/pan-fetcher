@@ -1190,9 +1190,9 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;">
           <input name="q" id="search-q" placeholder="{{index .T "search_ph"}}" value="{{.SearchQuery}}" style="flex:3;min-width:160px;" autofocus>
           <input type="hidden" name="keyword" id="search-keyword" value="{{.SearchKeyword}}">
-          <!-- Sort state: driven by the clickable table headers below. Kept in
-               hidden inputs so pagination and keyword filtering (which send the
-               whole form) carry it along. Empty sort = 取消排序. -->
+          <!-- Sort state, driven by the clickable table headers. Empty sort is
+               the "取消排序" state. The hidden inputs keep it in the form so a
+               new search starts with the same column sort. -->
           <input type="hidden" name="sort" id="search-sort" value="{{.SearchSort}}">
           <input type="hidden" name="sortdir" id="search-sortdir" value="{{.SearchSortDir}}">
           <button type="submit" style="margin-top:0;white-space:nowrap;">{{index .T "search_btn"}}</button>
@@ -1209,48 +1209,65 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
         </div>
         {{end}}
       </form>
-      {{if .SearchResults}}
-      <div style="margin-top:16px;" id="search-results-wrap">
+      <!-- Result rows, chips and paging are rendered by the browser-side search
+           cache. The server only embeds the full result set once (#search-payload). -->
+      <div id="search-results-wrap" style="margin-top:16px;display:none;">
         <div id="batch-bar" style="display:flex;align-items:center;gap:10px;margin-bottom:8px;flex-wrap:wrap;">
           <span id="batch-count" style="font-size:12px;color:var(--muted);">{{index .T "batch_none_selected"}}</span>
           <button type="button" id="batch-add-btn" onclick="addSelectedTasks()" disabled
             style="margin:0;padding:4px 14px;font-size:12px;background:var(--accent-2);opacity:.5;">{{index .T "batch_add_btn"}}</button>
         </div>
-        <table class="tbl" id="search-results"><thead><tr><th>#</th><th class="sort-th" data-sort="name" onclick="clickSortHeader('name')" title="{{index .T "sort_cycle_hint"}}">{{index .T "name"}}<span class="sort-arrow" data-sort-arrow="name"></span></th><th class="sort-th" data-sort="size" onclick="clickSortHeader('size')" title="{{index .T "sort_cycle_hint"}}">{{index .T "size"}}<span class="sort-arrow" data-sort-arrow="size"></span></th><th class="sort-th" data-sort="seeds" onclick="clickSortHeader('seeds')" title="{{index .T "sort_cycle_hint"}}">{{index .T "col_seeds"}}<span class="sort-arrow" data-sort-arrow="seeds"></span></th><th class="sort-th" data-sort="date" onclick="clickSortHeader('date')" title="{{index .T "sort_cycle_hint"}}">{{index .T "date_label"}}<span class="sort-arrow" data-sort-arrow="date"></span></th><th class="sort-th" data-sort="indexer" onclick="clickSortHeader('indexer')" title="{{index .T "sort_cycle_hint"}}">{{index .T "indexer_label"}}<span class="sort-arrow" data-sort-arrow="indexer"></span></th><th style="width:30px;text-align:center;"><input type="checkbox" id="select-all-results" title="{{index .T "select_all"}}" onchange="toggleSelectAllResults(this.checked)" style="cursor:pointer;"></th></tr></thead><tbody>
-        {{range $i, $r := .SearchResults}}<tr data-title="{{$r.Title}}" data-group="{{$r.Group}}">
-          <td class="muted" style="font-size:11px;text-align:center;">{{add $i 1}}</td>
-          <td>{{if $r.PageURL}}<a href="{{$r.PageURL}}" target="_blank">{{$r.Title}}</a>{{else}}{{$r.Title}}{{end}}</td>
-          <td class="muted">{{$r.SizeFmt}}</td><td>{{$r.Seeders}}</td><td class="muted" style="font-size:11px;">{{$r.DateFmt}}</td><td class="muted">{{$r.IndexerName}}</td>
-          <td style="text-align:center;">{{if $r.MagnetURL}}<input type="checkbox" class="result-check" data-magnet="{{$r.MagnetURL}}" data-title="{{$r.Title}}" onchange="updateSelectedCount()" style="cursor:pointer;">{{end}}</td>
-        </tr>{{end}}</tbody></table>
+        <table class="tbl" id="search-results"><thead><tr><th>#</th><th class="sort-th" data-sort="name" onclick="clickSortHeader('name')" title="{{index .T "sort_cycle_hint"}}">{{index .T "name"}}<span class="sort-arrow" data-sort-arrow="name"></span></th><th class="sort-th" data-sort="size" onclick="clickSortHeader('size')" title="{{index .T "sort_cycle_hint"}}">{{index .T "size"}}<span class="sort-arrow" data-sort-arrow="size"></span></th><th class="sort-th" data-sort="seeds" onclick="clickSortHeader('seeds')" title="{{index .T "sort_cycle_hint"}}">{{index .T "col_seeds"}}<span class="sort-arrow" data-sort-arrow="seeds"></span></th><th class="sort-th" data-sort="date" onclick="clickSortHeader('date')" title="{{index .T "sort_cycle_hint"}}">{{index .T "date_label"}}<span class="sort-arrow" data-sort-arrow="date"></span></th><th class="sort-th" data-sort="indexer" onclick="clickSortHeader('indexer')" title="{{index .T "sort_cycle_hint"}}">{{index .T "indexer_label"}}<span class="sort-arrow" data-sort-arrow="indexer"></span></th><th style="width:30px;text-align:center;"><input type="checkbox" id="select-all-results" title="{{index .T "select_all"}}" onchange="toggleSelectAllResults(this.checked)" style="cursor:pointer;"></th></tr></thead><tbody></tbody></table>
       <div id="pagination-bar" style="display:flex;justify-content:center;align-items:center;gap:4px;margin-top:14px;flex-wrap:wrap;"></div>
       </div>
-      {{else}}{{if .SearchQuery}}<div class="hint" style="margin-top:12px;">{{index .T "search_no_result"}}</div>{{end}}{{end}}
       {{if .SearchErrors}}{{range $id, $err := .SearchErrors}}<div style="padding:4px 8px;margin:2px 0;background:#fef2f2;color:#991b1b;border-radius:6px;word-break:break-all;">{{ico "warning"}}{{$err}}</div>{{end}}{{end}}
       <!-- saved searches -->
       {{if .SavedSearches}}<div style="margin-top:16px;padding-top:12px;border-top:1px solid var(--line);"><h3 style="margin:0 0 8px;">{{index .T "saved_searches_title"}}</h3>{{range .SavedSearches}}<div style="display:flex;align-items:center;gap:8px;padding:4px 0;font-size:13px;"><span style="flex:1;">{{ico "search"}}{{.Query}}</span><form action="/search" method="post" style="display:inline;"><input type="hidden" name="q" value="{{.Query}}"><input type="hidden" name="sort" value="{{.Sort}}"><button type="submit" style="padding:2px 8px;font-size:11px;margin:0;">{{index $.T "search_btn_sm"}}</button></form><form action="/search" method="post" style="display:inline;"><input type="hidden" name="action" value="unsubscribe"><input type="hidden" name="id" value="{{.ID}}"><button type="submit" style="padding:2px 8px;font-size:11px;margin:0;background:var(--danger);">{{index $.T "delete_btn"}}</button></form></div>{{end}}</div>{{end}}
     </div>
+    <script type="application/json" id="search-payload">{{.SearchPayloadJSON}}</script>
     <script>
+    // === Client-side search cache ===
+    //
+    // A search hands the complete result set to the browser once (the JSON
+    // document in #search-payload). Everything after that — column sorting,
+    // keyword chips, paging — runs against this in-memory list, so interactions
+    // are instant and belong to this tab alone: there is no shared server-side
+    // cache for another tab or another user to overwrite.
+    var searchAll=[];        // merge order exactly as the indexers returned it
+    var searchView=[];       // current working set: keyword-filtered + sorted
+    var searchSort="";
+    var searchSortDir="";
+    var searchKeyword="";
+    var searchLoaded=false;
+    var searchTotal=0;
+    var pageSize={{.PageSize}};
+    if(!pageSize||pageSize<1)pageSize=50;
+    var currentPage=1;
+    var totalPages=1;
+    var lastSearchParams="";
+    var SEARCH_STATE_KEY='pan-fetcher-search-v2';
+
+    // searchFormKey serializes the fields that decide what gets fetched from
+    // Jackett. Keyword and sort are view-level state applied in the browser and
+    // are deliberately left out.
+    function searchFormKey(){
+      var form=document.getElementById('search-form');
+      if(!form)return '';
+      var fd=new FormData(form);
+      fd.delete('keyword');fd.delete('sort');fd.delete('sortdir');fd.delete('offset');
+      return new URLSearchParams(fd).toString();
+    }
+
     document.getElementById('search-form').addEventListener('submit',function(e){
       var kw=document.getElementById('search-keyword'),bar=document.getElementById('group-chip-bar');
       if(kw&&bar){kw.value=buildGroupKeyword();}
-      // Compare non-keyword params: if unchanged, filter from cache instead of full search
-      var form=document.getElementById('search-form');var fd=new FormData(form);fd.delete('keyword');
-      var curParams=new URLSearchParams(fd).toString();
-      if(curParams===lastSearchParams&&curParams!==''){e.preventDefault();filterByChips();}
-      else{lastSearchParams=curParams;sessionStorage.setItem('pan-fetcher-last-params',curParams);}
+      // Only a changed query/indexer selection needs a new Jackett round trip.
+      // Chips (keyword) and column sort are applied locally on the cached result
+      // set, so pressing 搜索 after changing only those is instant.
+      var cur=searchFormKey();
+      if(searchLoaded&&cur===lastSearchParams){e.preventDefault();filterByChips();}
     });
-    var lastSearchParams=sessionStorage.getItem('pan-fetcher-last-params')||'';
-    // Sort state lives here and in the two hidden inputs above. Clicking a
-    // sortable table header cycles: descending → ascending → no sort
-    // (the original merge order). No more dropdown in the search row.
-    var searchSort="{{.SearchSort}}";
-    var searchSortDir="{{.SearchSortDir}}";
-    function nextSortState(field,curField,curDir){
-      if(curField!==field)return {field:field,dir:'desc'};
-      if(curDir==='desc')return {field:field,dir:'asc'};
-      return {field:'',dir:''};
-    }
+
     function updateSortArrows(){
       document.querySelectorAll('#search-results th.sort-th').forEach(function(th){
         var f=th.getAttribute('data-sort');
@@ -1261,72 +1278,205 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
         th.setAttribute('aria-sort',on?(searchSortDir==='asc'?'ascending':'descending'):'none');
       });
     }
-    async function applySearchSort(field,dir){
+    // Clicking a sortable header cycles: descending → ascending → no sort
+    // (the original merge order).
+    function nextSortState(field,curField,curDir){
+      if(curField!==field)return {field:field,dir:'desc'};
+      if(curDir==='desc')return {field:field,dir:'asc'};
+      return {field:'',dir:''};
+    }
+    function cmpSearchStr(a,b){a=String(a==null?'':a).toLowerCase();b=String(b==null?'':b).toLowerCase();return a<b?-1:(a>b?1:0);}
+    function cmpSearchNum(a,b){return a<b?-1:(a>b?1:0);}
+    function compareSearchItems(a,b,field){
+      switch(field){
+        case 'size':return cmpSearchNum(a.size_bytes||0,b.size_bytes||0);
+        case 'date':return cmpSearchNum(a.date_ts||0,b.date_ts||0);
+        case 'seeds':return cmpSearchNum(a.seeders||0,b.seeders||0);
+        case 'name':return cmpSearchStr(a.title,b.title);
+        case 'indexer':
+          var c=cmpSearchStr(a.indexer,b.indexer);
+          if(c!==0)return c;
+          return cmpSearchNum(a.seeders||0,b.seeders||0);
+      }
+      return 0;
+    }
+    // sortSearchItems mirrors indexer.SortResultsDir: descending unless
+    // dir==='asc', and ties keep their incoming order (Array.sort is stable).
+    function sortSearchItems(arr,field,dir){
+      if(!field)return arr;
+      var asc=(dir==='asc');
+      return arr.sort(function(a,b){
+        var c=compareSearchItems(a,b,field);
+        if(c===0)return 0;
+        return asc?c:-c;
+      });
+    }
+    // keywordMatchesTitle mirrors the server keywordfilter syntax: groups are
+    // AND-ed, "|" inside a group is OR, quoted values may contain spaces.
+    function keywordMatchesTitle(title,kw){
+      kw=(kw||'').trim();
+      if(!kw)return true;
+      var tl=String(title||'').toLowerCase();
+      var groups=keywordGroups(kw);
+      for(var i=0;i<groups.length;i++){
+        var g=groups[i],ci=g.indexOf(':');
+        if(ci>0){
+          var tags=g.substring(ci+1).split('|'),any=false;
+          for(var j=0;j<tags.length;j++){
+            if(tl.indexOf(tags[j].toLowerCase())>=0){any=true;break;}
+          }
+          if(!any)return false;
+        }else if(tl.indexOf(g.toLowerCase())<0){
+          return false;
+        }
+      }
+      return true;
+    }
+
+    function saveSearchState(){
+      if(!searchLoaded)return;
+      try{
+        var indexers=[];
+        document.querySelectorAll('#search-form input[name=indexer]:checked').forEach(function(c){indexers.push(c.value);});
+        sessionStorage.setItem(SEARCH_STATE_KEY,JSON.stringify({
+          query:document.getElementById('search-q').value||'',
+          keyword:searchKeyword,sort:searchSort,sortDir:searchSortDir,
+          pageSize:pageSize,page:currentPage,indexers:indexers,
+          all:searchAll,allTags:window._currentAllTags||[],allGroups:window._currentAllGroups||[]
+        }));
+      }catch(e){/* quota/unavailable: the in-memory cache still works this page view */}
+    }
+    function loadSearchState(){
+      try{
+        var raw=sessionStorage.getItem(SEARCH_STATE_KEY);
+        if(!raw)return null;
+        var st=JSON.parse(raw);
+        if(!st||!Array.isArray(st.all))return null;
+        return st;
+      }catch(e){return null;}
+    }
+
+    function renderSearchView(rebuildChips){
+      var wrap=document.getElementById('search-results-wrap');
+      var tbl=document.getElementById('search-results');
+      var tbody=tbl?tbl.querySelector('tbody'):null;
+      if(!wrap||!tbody)return;
+      wrap.style.display='';
+      var pageStart=(currentPage-1)*pageSize;
+      var rows=searchView.slice(pageStart,pageStart+pageSize);
+      if(!rows.length){
+        tbody.innerHTML='<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:14px;">{{index .T "search_no_result"}}</td></tr>';
+      }else{
+        tbody.innerHTML=rows.map(function(item,i){return buildRowHTML(item,i,pageStart);}).join('');
+      }
+      updateSelectedCount();
+      renderPagination();
+      if(rebuildChips!==false){
+        if(searchView.length){
+          buildGroupChips(wrap,tbl,document.getElementById('search-q').value||'');
+        }else{
+          var old=document.getElementById('group-chip-bar');if(old)old.remove();
+        }
+      }
+      saveSearchState();
+    }
+
+    function recomputeSearchView(resetPage,rebuildChips){
+      var kw=(searchKeyword||'').trim();
+      var out=[];
+      for(var i=0;i<searchAll.length;i++){
+        if(keywordMatchesTitle(searchAll[i].title,kw))out.push(searchAll[i]);
+      }
+      if(searchSort)sortSearchItems(out,searchSort,searchSortDir);
+      searchView=out;
+      searchTotal=searchView.length;
+      if(resetPage)currentPage=1;
+      totalPages=Math.max(1,Math.ceil(searchTotal/pageSize));
+      if(currentPage>totalPages)currentPage=totalPages;
+      if(currentPage<1)currentPage=1;
+      renderSearchView(rebuildChips);
+    }
+
+    function applySearchSort(field,dir){
       searchSort=field||'';
       searchSortDir=searchSort?(dir==='asc'?'asc':'desc'):'';
       var si=document.getElementById('search-sort'),sd=document.getElementById('search-sortdir');
       if(si)si.value=searchSort;
       if(sd)sd.value=searchSortDir;
       updateSortArrows();
-      var form=document.getElementById('search-form');
-      if(!form)return;
-      var fd=new URLSearchParams(new FormData(form));
-      if(!fd.get('q')){var sq=sessionStorage.getItem('pan-fetcher-query');if(sq)fd=new URLSearchParams(sq);}
-      if(!fd.get('q'))return;
-      fd.set('keyword',buildGroupKeyword());
-      fd.set('offset','0');
-      // Keep the submit handler's "params unchanged → filter from cache" check
-      // in sync: after a header sort, pressing 搜索 should not re-query Jackett.
-      var cmp=new URLSearchParams(fd);cmp.delete('keyword');cmp.delete('offset');
-      lastSearchParams=cmp.toString();
-      try{sessionStorage.setItem('pan-fetcher-last-params',lastSearchParams);}catch(e){}
-      try{
-        var r=await fetch('/search/more',{method:'POST',body:fd,headers:{'X-Requested-With':'XMLHttpRequest'}});
-        var j=await r.json();
-        var tbody=document.querySelector('#search-results tbody');
-        if(!tbody)return;
-        if(!j.results||j.results.length===0){
-          tbody.innerHTML='<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:14px;">{{index .T "search_no_result"}}</td></tr>';
-          updateSelectedCount();
-          searchTotal=0;currentPage=1;totalPages=1;renderPagination();
-          return;
-        }
-        tbody.innerHTML=j.results.map(function(item,i){return buildRowHTML(item,i,0);}).join('');
-        updateSelectedCount();
-        searchTotal=j.total||0;
-        currentPage=1;
-        totalPages=searchTotal>0?Math.ceil(searchTotal/pageSize):1;
-        renderPagination();
-        try{
-          sessionStorage.setItem('pan-fetcher-query',new URLSearchParams(new FormData(form)).toString());
-          sessionStorage.setItem('pan-fetcher-page',JSON.stringify({currentPage:currentPage,totalPages:totalPages,searchTotal:searchTotal,pageSize:pageSize}));
-        }catch(e){}
-      }catch(e){console.error(e);}
+      recomputeSearchView(true,false);
     }
-    async function clickSortHeader(field){
+    function clickSortHeader(field){
       var st=nextSortState(field,searchSort,searchSortDir);
-      await applySearchSort(st.field,st.dir);
+      applySearchSort(st.field,st.dir);
     }
-    updateSortArrows();
-    var searchTotal={{.SearchTotal}};
-    var pageSize={{.PageSize}};
-    var currentPage=1;
-    var totalPages=1;
-    if(searchTotal>0){totalPages=Math.ceil(searchTotal/pageSize);}
-    else{var rows=document.querySelectorAll('#search-results tbody tr');if(rows.length>0){totalPages=Math.max(1,Math.ceil(rows.length/pageSize));}}
-    (function(){
-      var pgKey='pan-fetcher-page';
-      {{if .SearchQuery}}
-      var searchFormData=new URLSearchParams(new FormData(document.getElementById('search-form'))).toString();
-      sessionStorage.setItem('pan-fetcher-query',searchFormData);
-      sessionStorage.setItem(pgKey,JSON.stringify({currentPage:currentPage,totalPages:totalPages,searchTotal:searchTotal,pageSize:pageSize}));
-      {{else}}
-      var savedQuery=sessionStorage.getItem('pan-fetcher-query');
-      var savedPage=sessionStorage.getItem(pgKey);
-      if(savedPage){try{var ps=JSON.parse(savedPage);currentPage=ps.currentPage||1;totalPages=ps.totalPages||1;searchTotal=ps.searchTotal||0;pageSize=ps.pageSize||50;}catch(e){}}
-      if(savedQuery&&!{{.SearchQuery}}){var fd=new URLSearchParams(savedQuery);if(fd.get('q')){document.getElementById('search-q').value=fd.get('q');var ss=document.getElementById('search-sort'),sd=document.getElementById('search-sortdir');if(ss&&fd.has('sort'))ss.value=fd.get('sort');if(sd&&fd.has('sortdir'))sd.value=fd.get('sortdir');document.getElementById('search-form').submit();}}
-      {{end}}
-    })();
+
+    // filterByChips applies the selected chips to the local result set. Called
+    // from the submit handler when only the keyword changed.
+    function filterByChips(){
+      if(!searchLoaded)return;
+      searchKeyword=buildGroupKeyword();
+      var kw=document.getElementById('search-keyword');if(kw)kw.value=searchKeyword;
+      recomputeSearchView(true,true);
+      var tbl=document.getElementById('search-results');
+      if(tbl)tbl.scrollIntoView({block:'start'});
+    }
+
+    function applySearchState(st){
+      searchAll=Array.isArray(st.all)?st.all:[];
+      searchKeyword=st.keyword||'';
+      searchSort=st.sort||'';
+      searchSortDir=searchSort?(st.sortDir==='asc'?'asc':'desc'):'';
+      if(st.pageSize>0)pageSize=st.pageSize;
+      window._currentAllTags=Array.isArray(st.allTags)?st.allTags:[];
+      window._currentAllGroups=Array.isArray(st.allGroups)?st.allGroups:[];
+      var q=document.getElementById('search-q');if(q)q.value=st.query||'';
+      var kw=document.getElementById('search-keyword');if(kw)kw.value=searchKeyword;
+      var si=document.getElementById('search-sort');if(si)si.value=searchSort;
+      var sd=document.getElementById('search-sortdir');if(sd)sd.value=searchSortDir;
+      var sel=st.indexers||[];
+      document.querySelectorAll('#search-form input[name=indexer]').forEach(function(c){c.checked=sel.indexOf(c.value)>=0;});
+      searchLoaded=true;
+      lastSearchParams=searchFormKey();
+      currentPage=st.page>0?st.page:1;
+      updateSortArrows();
+      recomputeSearchView(false,true);
+    }
+
+    // initSearchClient: called from the shared script once its helper functions
+    // (buildGroupChips, buildRowHTML, …) are defined.
+    function initSearchClient(){
+      if(!document.getElementById('search-results'))return;
+      var el=document.getElementById('search-payload');
+      var raw=el?el.textContent.trim():'';
+      if(raw&&raw!=='null'){
+        try{
+          var p=JSON.parse(raw);
+          searchAll=Array.isArray(p.results)?p.results:[];
+          searchKeyword=p.keyword||'';
+          searchSort=p.sort||'';
+          searchSortDir=searchSort?(p.sortdir==='asc'?'asc':'desc'):'';
+          if(p.page_size>0)pageSize=p.page_size;
+          window._currentAllTags=p.all_tags||[];
+          window._currentAllGroups=p.all_groups||[];
+          var q=document.getElementById('search-q');if(q)q.value=p.query||'';
+          var kw=document.getElementById('search-keyword');if(kw)kw.value=searchKeyword;
+          var si=document.getElementById('search-sort');if(si)si.value=searchSort;
+          var sd=document.getElementById('search-sortdir');if(sd)sd.value=searchSortDir;
+          var sel=p.indexers||[];
+          document.querySelectorAll('#search-form input[name=indexer]').forEach(function(c){c.checked=sel.indexOf(c.value)>=0;});
+          searchLoaded=true;
+          lastSearchParams=searchFormKey();
+          currentPage=1;
+          updateSortArrows();
+          recomputeSearchView(true,true);
+          return;
+        }catch(e){console.error('search payload',e);}
+      }
+      var st=loadSearchState();
+      if(st)applySearchState(st);
+    }
+
     </script>
     {{end}}
 
@@ -1372,41 +1522,6 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
       var grp={};bar.querySelectorAll('span[data-cat]').forEach(function(c){if(c.style.background==='var(--accent)'||c.style.background==='rgb(59,130,246)'){var t=c.getAttribute('data-filter');var g=c.getAttribute('data-cat');if(t&&g){if(!grp[g])grp[g]=[];if(grp[g].indexOf(t)===-1)grp[g].push(t);}}});
       var parts=[];for(var g in grp){parts.push(g+':'+grp[g].map(keywordQuote).join('|'));}return parts.join(' ');
     }
-    async function filterByChips(){
-      var kw=buildGroupKeyword();
-      var fd=new URLSearchParams();
-      var form=document.getElementById('search-form');
-      if(form){var fdx=new FormData(form);for(var k of new Set(fdx.keys())){if(k!=='keyword'){fdx.getAll(k).forEach(function(v){fd.append(k,v);});}}}
-      fd.set('keyword',kw);fd.set('offset','0');
-      try{
-        var r=await fetch('/search/more',{method:'POST',body:fd,headers:{'X-Requested-With':'XMLHttpRequest'}});
-        var j=await r.json();
-        var tbody=document.querySelector('#search-results tbody');
-        if(!tbody)return;
-        if(!j.results||j.results.length===0){
-          // A filter can legitimately match nothing. Returning silently used to
-          // leave the previous, unfiltered rows and total on screen.
-          tbody.innerHTML='<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:14px;">{{index .T "search_no_result"}}</td></tr>';
-          updateSelectedCount();
-          searchTotal=0;currentPage=1;totalPages=1;renderPagination();
-          document.getElementById('search-keyword').value=kw;
-          return;
-        }
-        tbody.innerHTML=j.results.map(function(item,i){return buildRowHTML(item,i,0);}).join('');
-        // Rows were replaced, so any previous ticks are gone; resync the toolbar.
-        updateSelectedCount();
-        searchTotal=j.total||0;
-        currentPage=1;
-        totalPages=searchTotal>0?Math.ceil(searchTotal/pageSize):1;
-        renderPagination();
-        // Rebuild chip bar with filtered tags
-        if(j.all_tags)window._currentAllTags=j.all_tags;
-        if(j.all_groups)window._currentAllGroups=j.all_groups;
-        document.getElementById('search-keyword').value=kw;
-        buildGroupChips(document.getElementById('search-results-wrap'),document.getElementById('search-results'),document.getElementById('search-q')?.value||'');
-        document.getElementById('search-results').scrollIntoView({block:'start'});
-      }catch(e){console.error(e);}
-    }
     function extractSeason(text){
       var n=0,cn={一:1,二:2,三:3,四:4,五:5,六:6,七:7,八:8,九:9,十:10,十一:11,十二:12,十三:13,十四:14,十五:15,十六:16,十七:17,十八:18,十九:19,二十:20};
       var cm=text.match(/第([一二三四五六七八九十]+|\d+)\s*(季|期)/);if(cm)n=cn[cm[1]]||parseInt(cm[1])||0;
@@ -1441,9 +1556,10 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
       });return groups;
     }
 
-    // Mutable tag lists: initially from server, updated by filterByChips
-    window._currentAllTags={{if .AllTagsJSON}}{{.AllTagsJSON}}{{else}}[]{{end}};
-    window._currentAllGroups={{if .AllGroupsJSON}}{{.AllGroupsJSON}}{{else}}[]{{end}};
+    // Mutable tag lists: filled from the search payload / session snapshot by
+    // initSearchClient once the page has rendered.
+    window._currentAllTags=window._currentAllTags||[];
+    window._currentAllGroups=window._currentAllGroups||[];
 
     function buildGroupChips(container,table,rssQuery){
       var allGroups=window._currentAllGroups||[];
@@ -1501,14 +1617,9 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
       container.insertBefore(bar,table);
     }
 
-    // Initialize chip bar on page load if search results present
-    (function(){
-      var wrap=document.getElementById('search-results-wrap');
-      var tbl=document.getElementById('search-results');
-      if(wrap&&tbl&&tbl.querySelectorAll('tbody tr').length){
-        buildGroupChips(wrap,tbl,document.getElementById('search-q')?.value||'');
-      }
-    })();
+    // Initialize the browser-side search cache (search page only; the function
+    // is defined in the search page block above).
+    if(typeof initSearchClient==='function')initSearchClient();
 
     </script>
 
@@ -2158,17 +2269,16 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
 
     <!-- shared utility functions -->
     <script>
-      function refreshSearch(){
-        sessionStorage.removeItem('pan-fetcher-page');
-        sessionStorage.removeItem('pan-fetcher-query');
-        location.href='/search';
+      function clearSearchState(){
+        try{
+          sessionStorage.removeItem('pan-fetcher-search-v2');
+          sessionStorage.removeItem('pan-fetcher-query');
+          sessionStorage.removeItem('pan-fetcher-page');
+          sessionStorage.removeItem('pan-fetcher-last-params');
+        }catch(e){}
       }
-      function clearSearch(){
-        sessionStorage.removeItem('pan-fetcher-page');
-        sessionStorage.removeItem('pan-fetcher-query');
-        // Also clear persisted search cache so reload doesn't restore old results
-        fetch('/search/clear-cache',{method:'POST',headers:{'X-Requested-With':'XMLHttpRequest'}}).then(function(){location.href='/search';});
-      }
+      function refreshSearch(){ clearSearchState(); location.href='/search'; }
+      function clearSearch(){ clearSearchState(); location.href='/search'; }
       // Bulk selection: every result row carries a checkbox and the toolbar above
       // the table acts on whatever is ticked. Each pending entry keeps its title,
       // otherwise the notification has no name to show and prints the raw link.
@@ -2205,39 +2315,13 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
         bar.innerHTML=html;
       }
 
-      async function goToPage(page){
-        if(page<1||page>totalPages||page===currentPage)return;
-        var bar=document.getElementById('pagination-bar');
-        if(bar)bar.innerHTML='<span style="font-size:12px;color:var(--muted);">{{index .T "page_loading"}}</span>';
-        var form=document.getElementById('search-form');
-        var fd=new URLSearchParams(new FormData(form));
-        if(!fd.get('q')){
-          var savedQ=sessionStorage.getItem('pan-fetcher-query');
-          if(savedQ) fd=new URLSearchParams(savedQ);
-        }
-        if(!fd.get('q')){bar.innerHTML='<span style="color:var(--danger);">无搜索参数</span>';return;}
-        fd.set('offset',(page-1)*pageSize);
-        fd.set('keyword',buildGroupKeyword());
-        try{
-          var r=await fetch('/search/more',{method:'POST',body:fd,headers:{'X-Requested-With':'XMLHttpRequest'}});
-          var j=await r.json();
-          if(!j.results||j.results.length===0){renderPagination();return;}
-          var tbody=document.querySelector('#search-results tbody');
-          if(!tbody){renderPagination();return;}
-          var pageStart=(page-1)*pageSize;
-          tbody.innerHTML=j.results.map(function(item,i){return buildRowHTML(item,i,pageStart);}).join('');
-          updateSelectedCount();
-          currentPage=page;
-          searchTotal=j.total||0;
-          totalPages=searchTotal>0?Math.ceil(searchTotal/pageSize):1;
-          buildGroupChips(document.getElementById('search-results-wrap'),document.getElementById('search-results'),fd.get('q')||'');
-          renderPagination();
-          sessionStorage.setItem('pan-fetcher-page',JSON.stringify({currentPage:currentPage,totalPages:totalPages,searchTotal:searchTotal,pageSize:pageSize}));
-          var form2=document.getElementById('search-form');
-          var fd2=new URLSearchParams(new FormData(form2));
-          if(fd2.get('q')) sessionStorage.setItem('pan-fetcher-query',fd2.toString());
-          document.getElementById('search-results').scrollIntoView({block:'start'});
-        }catch(e){console.error(e);renderPagination();}
+      // goToPage paginates the browser-side result set; no request needed.
+      function goToPage(page){
+        if(!searchLoaded||page<1||page>totalPages||page===currentPage)return;
+        currentPage=page;
+        recomputeSearchView(false,false);
+        var tbl=document.getElementById('search-results');
+        if(tbl)tbl.scrollIntoView({block:'start'});
       }
 
       // Init pagination bar on page load

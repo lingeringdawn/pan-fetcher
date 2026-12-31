@@ -76,19 +76,21 @@ func TestSearchPageQuotesMultiWordChipValues(t *testing.T) {
 	}
 }
 
-func TestFilterByChipsClearsRowsWhenEmpty(t *testing.T) {
+func TestFilterByChipsIsLocalAndShowsEmptyState(t *testing.T) {
 	src := readSource(t, templateSourceFile)
 	for _, want := range []string{
-		"searchTotal=0;currentPage=1;totalPages=1;renderPagination();",
-		`{{index .T "search_no_result"}}`,
-		"document.getElementById('search-keyword').value=kw;",
+		`tbody.innerHTML='<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:14px;">{{index .T "search_no_result"}}</td></tr>';`,
+		`searchView=out;`,
+		`searchTotal=searchView.length;`,
+		`function filterByChips(){`,
+		`searchKeyword=buildGroupKeyword();`,
 	} {
 		if !strings.Contains(src, want) {
-			t.Errorf("filterByChips empty-result handling missing %q", want)
+			t.Errorf("client-side chip filter is missing %q", want)
 		}
 	}
-	// The old early return is what left stale rows on screen.
-	if strings.Contains(src, "if(!j.results||j.results.length===0){return;}") {
-		t.Error("the empty-result early return is still present")
+	// The old implementation fetched /search/more for every chip change.
+	if strings.Contains(src, "/search/more") {
+		t.Error("the client-side chip filter still calls the removed /search/more endpoint")
 	}
 }
