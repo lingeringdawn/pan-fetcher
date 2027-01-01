@@ -27,6 +27,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/lingeringdawn/pan-fetcher/config"
 	"github.com/lingeringdawn/pan-fetcher/indexer"
@@ -79,6 +80,17 @@ type Server struct {
 	jackettCache  []jackett.IndexerInfo
 	jackettCacheMu sync.Mutex
 	jackettCacheTime time.Time
+	// jackettRefreshing is true while a background refresh is in flight, so
+	// repeated page loads cannot stack overlapping Jackett list requests.
+	jackettRefreshing bool
+	// webSettingsCache memoises web-settings.json, validated by path/size/mtime.
+	// Without it every request read and unmarshalled the file (often more than
+	// once: pageData, the handler, and helpers).
+	webSettingsMu      sync.Mutex
+	webSettingsCache   webSettings
+	webSettingsPath    string
+	webSettingsSize    int64
+	webSettingsModTime time.Time
 	startTime time.Time
 	fsCache   map[string]fsCacheEntry
 	fsCacheMu sync.Mutex
@@ -751,13 +763,14 @@ const (
 	JackettModeExternal = "external"
 )
 
-func (s *Server) loadWebSettings() webSettings {
-	data, err := os.ReadFile(s.dataFile("web-settings.json"))
-	if err != nil {
-		return webSettings{Lang: "zh", SubsInterval: 60, PageSize: 50}
-	}
-	var ws webSettings
-	json.Unmarshal(data, &ws)
+// defaultWebSettings is what a fresh install (no file yet) runs with.
+func defaultWebSettings() webSettings {
+	return webSettings{Lang: "zh", SubsInterval: 60, PageSize: 50}
+}
+
+// withDefaults fills the values loadWebSettings has always substituted when a
+// config was absent or left a field empty.
+func (ws webSettings) withDefaults() webSettings {
 	if ws.Lang == "" {
 		ws.Lang = "zh"
 	}
@@ -767,9 +780,68 @@ func (s *Server) loadWebSettings() webSettings {
 	return ws
 }
 
+// loadWebSettings returns the persisted settings, reusing the memoised copy
+// while the file's path/size/mtime are unchanged.
+//
+// Every handler calls this (and several call it more than once through
+// pageData and their own logic), so reading and unmarshalling the JSON on each
+// call was a per-request disk hit on the hottest paths. The stat check keeps
+// external edits visible and saveWebSettings refreshes the cache in place.
+func (s *Server) loadWebSettings() webSettings {
+	path := s.dataFile("web-settings.json")
+	fi, err := os.Stat(path)
+	if err != nil {
+		return defaultWebSettings()
+	}
+
+	s.webSettingsMu.Lock()
+	if s.webSettingsPath == path && s.webSettingsSize == fi.Size() && s.webSettingsModTime.Equal(fi.ModTime()) {
+		ws := s.webSettingsCache
+		s.webSettingsMu.Unlock()
+		return ws
+	}
+	s.webSettingsMu.Unlock()
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return defaultWebSettings()
+	}
+	var ws webSettings
+	json.Unmarshal(data, &ws)
+	ws = ws.withDefaults()
+
+	s.webSettingsMu.Lock()
+	s.webSettingsPath = path
+	s.webSettingsSize = fi.Size()
+	s.webSettingsModTime = fi.ModTime()
+	s.webSettingsCache = ws
+	s.webSettingsMu.Unlock()
+	return ws
+}
+
 func (s *Server) saveWebSettings(ws webSettings) {
 	data, _ := json.MarshalIndent(ws, "", "  ")
-	os.WriteFile(s.dataFile("web-settings.json"), data, 0644)
+	path := s.dataFile("web-settings.json")
+	if err := os.WriteFile(path, data, 0644); err != nil {
+		// Make sure the next read does not serve the pre-write cached copy.
+		s.webSettingsMu.Lock()
+		s.webSettingsPath = ""
+		s.webSettingsMu.Unlock()
+		return
+	}
+	// Prime the cache with what was just written. The stat records the file's
+	// new identity; if the filesystem has coarse mtime granularity, a later
+	// external write with the same size and timestamp is still possible, which
+	// is the same trade-off any stat-validated cache makes.
+	ws = ws.withDefaults()
+	if fi, err := os.Stat(path); err == nil {
+		s.webSettingsMu.Lock()
+		s.webSettingsPath = path
+		s.webSettingsSize = fi.Size()
+		s.webSettingsModTime = fi.ModTime()
+		s.webSettingsCache = ws
+		s.webSettingsMu.Unlock()
+	}
 }
 
 func (s *Server) loadJackettEnabled() {
@@ -2971,23 +3043,38 @@ func (s *Server) handleTMDBTrending(w http.ResponseWriter, r *http.Request) {
 		// may not exist for series. Each side is asked for only what it supports
 		// rather than failing the whole request: selecting "Horror" should still
 		// show the film list, with the TV side simply empty.
-		if genreID == 0 || genreValidForMedia("movie", genreID) {
-			movies, err = media.DefaultTMDB.Discover(media.DiscoverQuery{
-				MediaType: "movie", GenreID: genreID, Sort: sort, Year: year, Language: lang, Page: page,
-			})
-			if err != nil {
-				writeTMDBError(w, err)
-				return
-			}
+		// The film and TV discover calls are independent; run them in parallel
+		// so a filtered view waits for one upstream round trip, not two.
+		needMovie := genreID == 0 || genreValidForMedia("movie", genreID)
+		needTV := genreID == 0 || genreValidForMedia("tv", genreID)
+		var wg sync.WaitGroup
+		var movieErr, tvErr error
+		if needMovie {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				movies, movieErr = media.DefaultTMDB.Discover(media.DiscoverQuery{
+					MediaType: "movie", GenreID: genreID, Sort: sort, Year: year, Language: lang, Page: page,
+				})
+			}()
 		}
-		if genreID == 0 || genreValidForMedia("tv", genreID) {
-			tvShows, err = media.DefaultTMDB.Discover(media.DiscoverQuery{
-				MediaType: "tv", GenreID: genreID, Sort: sort, Year: year, Language: lang, Page: page,
-			})
-			if err != nil {
-				writeTMDBError(w, err)
-				return
-			}
+		if needTV {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				tvShows, tvErr = media.DefaultTMDB.Discover(media.DiscoverQuery{
+					MediaType: "tv", GenreID: genreID, Sort: sort, Year: year, Language: lang, Page: page,
+				})
+			}()
+		}
+		wg.Wait()
+		if movieErr != nil {
+			writeTMDBError(w, movieErr)
+			return
+		}
+		if tvErr != nil {
+			writeTMDBError(w, tvErr)
+			return
 		}
 	} else {
 		if movies, tvShows, err = media.DefaultTMDB.TrendingPage(page); err != nil {
@@ -3122,62 +3209,74 @@ func (s *Server) handleTMDBDetail(w http.ResponseWriter, r *http.Request) {
 }
 
 // buildAllTagsList returns tag strings as []string for JSON encoding
-func buildAllTagsList(results []indexer.SearchResult) []string {
-	re := regexp.MustCompile(`[\[【]([^\]】]{1,40})[\]】]`)
-	seen := make(map[string]bool)
-	var tags []string
-	for _, r := range results {
-		matches := re.FindAllStringSubmatch(r.Title, -1)
-		for _, m := range matches {
-			tag := strings.TrimSpace(m[1])
-			tag = strings.ReplaceAll(tag, "DBD制作组", "DBD-Raws")
-			tag = strings.ReplaceAll(tag, "桜都字幕組", "桜都字幕组")
-			if tag == "" || len(tag) > 40 { continue }
-			if regexp.MustCompile(`^\d+\(\d+\)$`).MatchString(tag) { continue }
-			if regexp.MustCompile(`^\d{1,4}$`).MatchString(tag) { continue }
+// Compiled once: these patterns used to be compiled inside the facet builders,
+// and the two numeric tag checks inside the per-tag loop. On a 500-result search
+// that was tens of thousands of regexp compilations and ~18 MB of garbage.
+var (
+	searchTagRe     = regexp.MustCompile(`[\[【]([^\]】]{1,40})[\]】]`)
+	searchGroupRe   = regexp.MustCompile(`^[[【]([^\]】]{1,40})[\]】]`)
+	searchEpRangeRe = regexp.MustCompile(`^\d+\(\d+\)$`)
+	searchYearTagRe = regexp.MustCompile(`^\d{1,4}$`)
+)
+
+// normalizeFacetTag applies the spelling normalisations shared by the tag and
+// group lists.
+func normalizeFacetTag(s string) string {
+	s = strings.TrimSpace(s)
+	s = strings.ReplaceAll(s, "DBD制作组", "DBD-Raws")
+	s = strings.ReplaceAll(s, "桜都字幕組", "桜都字幕组")
+	return s
+}
+
+// collectSearchFacets derives both chip-bar facet lists in a single pass over
+// the results. Tags and groups come from the same bracketed title text, so two
+// passes re-scanned and re-normalised every title for nothing.
+func collectSearchFacets(results []indexer.SearchResult) (tags, groups []string) {
+	seenTag := make(map[string]bool)
+	seenGroup := make(map[string]bool)
+	for i := range results {
+		title := results[i].Title
+		for _, m := range searchTagRe.FindAllStringSubmatch(title, -1) {
+			tag := normalizeFacetTag(m[1])
+			if tag == "" || len(tag) > 40 {
+				continue
+			}
+			if searchEpRangeRe.MatchString(tag) || searchYearTagRe.MatchString(tag) {
+				continue
+			}
 			lk := strings.ToLower(tag)
-			if !seen[lk] { seen[lk] = true; tags = append(tags, tag) }
+			if !seenTag[lk] {
+				seenTag[lk] = true
+				tags = append(tags, tag)
+			}
+		}
+		if m := searchGroupRe.FindStringSubmatch(title); m != nil {
+			g := normalizeFacetTag(m[1])
+			lk := strings.ToLower(g)
+			if !seenGroup[lk] && isValidGroup(g) {
+				seenGroup[lk] = true
+				groups = append(groups, g)
+			}
 		}
 	}
 	if tags == nil { tags = []string{} }
+	if groups == nil { groups = []string{} }
+	return tags, groups
+}
+
+func buildAllTagsList(results []indexer.SearchResult) []string {
+	tags, _ := collectSearchFacets(results)
 	return tags
 }
 
 // buildAllGroupsList returns validated group names as []string for JSON encoding
 func buildAllGroupsList(results []indexer.SearchResult) []string {
-	groupRe := regexp.MustCompile(`^[[【]([^\]】]{1,40})[\]】]`)
-	seen := make(map[string]bool)
-	var groups []string
-	for _, r := range results {
-		if m := groupRe.FindStringSubmatch(r.Title); m != nil {
-			g := strings.TrimSpace(m[1])
-			g = strings.ReplaceAll(g, "DBD制作组", "DBD-Raws")
-			g = strings.ReplaceAll(g, "桜都字幕組", "桜都字幕组")
-			lk := strings.ToLower(g)
-			if !seen[lk] && isValidGroup(g) { seen[lk] = true; groups = append(groups, g) }
-		}
-	}
-	if groups == nil { groups = []string{} }
+	_, groups := collectSearchFacets(results)
 	return groups
 }
 
 func buildAllTagsJSON(results []indexer.SearchResult) template.JS {
-	re := regexp.MustCompile(`[\[【]([^\]】]{1,40})[\]】]`)
-	seen := make(map[string]bool)
-	var tags []string
-	for _, r := range results {
-		matches := re.FindAllStringSubmatch(r.Title, -1)
-		for _, m := range matches {
-			tag := strings.TrimSpace(m[1])
-			tag = strings.ReplaceAll(tag, "DBD制作组", "DBD-Raws")
-			tag = strings.ReplaceAll(tag, "桜都字幕組", "桜都字幕组")
-			if tag == "" || len(tag) > 40 { continue }
-			if regexp.MustCompile(`^\d+\(\d+\)$`).MatchString(tag) { continue }
-			if regexp.MustCompile(`^\d{1,4}$`).MatchString(tag) { continue }
-			lk := strings.ToLower(tag)
-			if !seen[lk] { seen[lk] = true; tags = append(tags, tag) }
-		}
-	}
+	tags, _ := collectSearchFacets(results)
 	b, _ := json.Marshal(tags)
 	return template.JS(b)
 }
@@ -3185,18 +3284,7 @@ func buildAllTagsJSON(results []indexer.SearchResult) template.JS {
 // buildAllGroupsJSON collects validated group names from full search results
 // Used by client to pre-populate _serverGroups so classifyTag works across all pages
 func buildAllGroupsJSON(results []indexer.SearchResult) template.JS {
-	groupRe := regexp.MustCompile(`^[[【]([^\]】]{1,40})[\]】]`)
-	seen := make(map[string]bool)
-	var groups []string
-	for _, r := range results {
-		if m := groupRe.FindStringSubmatch(r.Title); m != nil {
-			g := strings.TrimSpace(m[1])
-			g = strings.ReplaceAll(g, "DBD制作组", "DBD-Raws")
-			g = strings.ReplaceAll(g, "桜都字幕組", "桜都字幕组")
-			lk := strings.ToLower(g)
-			if !seen[lk] && isValidGroup(g) { seen[lk] = true; groups = append(groups, g) }
-		}
-	}
+	_, groups := collectSearchFacets(results)
 	b, _ := json.Marshal(groups)
 	return template.JS(b)
 }
@@ -3377,7 +3465,8 @@ func normalizeForMatch(s string) string {
 	var b strings.Builder
 	b.Grow(len(s) + 8)
 	lastSpace := true // avoid a leading space
-	for _, r := range strings.ToLower(s) {
+	for _, r := range s {
+		r = unicode.ToLower(r)
 		if isMatchRune(r) {
 			b.WriteRune(r)
 			lastSpace = false
@@ -3416,30 +3505,39 @@ func applyKeywordFilter(results []indexer.SearchResult, keyword string) []indexe
 		return results
 	}
 	groups := keywordfilter.SplitGroups(kw)
+	// Lower-case every alternative once up front. This used to happen inside
+	// the per-result loop, re-allocating the same strings for every title.
+	terms := make([][]string, 0, len(groups))
+	for _, g := range groups {
+		var ts []string
+		if idx := strings.IndexByte(g, ':'); idx > 0 {
+			for _, tag := range strings.Split(g[idx+1:], "|") {
+				ts = append(ts, strings.ToLower(tag))
+			}
+		} else {
+			ts = []string{strings.ToLower(g)}
+		}
+		terms = append(terms, ts)
+	}
 	filtered := make([]indexer.SearchResult, 0, len(results))
-	for _, r := range results {
-		titleLower := strings.ToLower(r.Title)
+	for i := range results {
+		titleLower := strings.ToLower(results[i].Title)
 		match := true
-		for _, g := range groups {
-			if idx := strings.IndexByte(g, ':'); idx > 0 {
-				tags := strings.Split(g[idx+1:], "|")
-				grpMatch := false
-				for _, tag := range tags {
-					if strings.Contains(titleLower, strings.ToLower(tag)) {
-						grpMatch = true
-						break
-					}
-				}
-				if !grpMatch { match = false; break }
-			} else {
-				if !strings.Contains(titleLower, strings.ToLower(g)) {
-					match = false
+		for _, ts := range terms {
+			any := false
+			for _, t := range ts {
+				if strings.Contains(titleLower, t) {
+					any = true
 					break
 				}
 			}
+			if !any {
+				match = false
+				break
+			}
 		}
 		if match {
-			filtered = append(filtered, r)
+			filtered = append(filtered, results[i])
 		}
 	}
 	return filtered
@@ -4222,9 +4320,14 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Populate the indexer filter checkboxes from Jackett's activated indexers.
+	// Copy the cached slice under jackettCacheMu: a background refresh replaces
+	// the slice concurrently, and reading it here without the lock was a race.
+	s.jackettCacheMu.Lock()
+	jackettLibrary := append([]jackett.IndexerInfo(nil), s.jackettCache...)
+	s.jackettCacheMu.Unlock()
 	s.jackettActiveMu.Lock()
 	s.loadJackettEnabled()
-	for _, jk := range s.jackettCache {
+	for _, jk := range jackettLibrary {
 		if !s.jackettActive[jk.ID] {
 			continue
 		}
@@ -4357,10 +4460,9 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		// complete result set embedded in the page (see search_payload.go), so
 		// there is no shared server-side cache and no global lock to contend on.
 		results := dedupSlice(se.Results, nil)
-		groupRe := regexp.MustCompile(`^[[【]([^\]】]{1,40})[\]】]`)
 		for i := range results {
 			if results[i].Group == "" {
-				if m := groupRe.FindStringSubmatch(results[i].Title); m != nil {
+				if m := searchGroupRe.FindStringSubmatch(results[i].Title); m != nil {
 					g := strings.TrimSpace(m[1])
 					if isValidGroup(g) {
 						results[i].Group = g
@@ -4370,6 +4472,7 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		}
 
 		data.PageSize = pageSize
+		allTags, allGroups := collectSearchFacets(results)
 		data.SearchPayloadJSON = buildSearchPayloadJSON(searchPayload{
 			Query:     q,
 			Keyword:   keyword,
@@ -4377,8 +4480,8 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 			SortDir:   sortDir,
 			PageSize:  pageSize,
 			Indexers:  indexers,
-			AllTags:   buildAllTagsList(results),
-			AllGroups: buildAllGroupsList(results),
+			AllTags:   allTags,
+			AllGroups: allGroups,
 			Results:   searchItems(results),
 		})
 	}
@@ -4463,10 +4566,11 @@ func (s *Server) handleIndexers(w http.ResponseWriter, r *http.Request) {
 	data.JackettAdminPassword = s.JackettAdminPassword
 	data.JackettInstalled = s.jackettInstalled()
 	s.jackettCacheMu.Lock()
-	data.JackettLibrary = s.jackettCache
+	data.JackettLibrary = append([]jackett.IndexerInfo(nil), s.jackettCache...)
 	s.jackettCacheMu.Unlock()
-	// Background async refresh (don't block page load)
-	go s.refreshJackettCache()
+	// Refresh in the background, at most one run in flight and only when the
+	// cache is stale. Page reloads used to fire a Jackett list request each time.
+	s.scheduleJackettRefresh()
 
 	// Build the activated list from Jackett's configured indexers.
 	s.jackettActiveMu.Lock()
@@ -4589,6 +4693,33 @@ func (s *Server) handleJackettAdd(w http.ResponseWriter, r *http.Request) {
 	}
 	log.Printf("[jackett] added indexer: %s", id)
 	fmt.Fprint(w, `{"ok":true,"msg":"added"}`)
+}
+
+// jackettCacheTTL bounds how often a page load may trigger a background refresh
+// of Jackett's indexer list.
+const jackettCacheTTL = 10 * time.Second
+
+// scheduleJackettRefresh starts a background refresh unless one is already
+// running or the cached list is still fresh.
+func (s *Server) scheduleJackettRefresh() {
+	s.jackettCacheMu.Lock()
+	if s.jackettRefreshing || (!s.jackettCacheTime.IsZero() && time.Since(s.jackettCacheTime) < jackettCacheTTL) {
+		s.jackettCacheMu.Unlock()
+		return
+	}
+	s.jackettRefreshing = true
+	// Record the attempt, not just the last success: when Jackett is unreachable
+	// the list keeps its old timestamp, and every page load would retry at once.
+	s.jackettCacheTime = time.Now()
+	s.jackettCacheMu.Unlock()
+	go func() {
+		defer func() {
+			s.jackettCacheMu.Lock()
+			s.jackettRefreshing = false
+			s.jackettCacheMu.Unlock()
+		}()
+		s.refreshJackettCache()
+	}()
 }
 
 // refreshJackettCache fetches the latest indexer list from Jackett,

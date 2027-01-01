@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"fmt"
 	"path/filepath"
 	"testing"
 
@@ -62,5 +63,45 @@ func TestNewWithPathCreatesParentDir(t *testing.T) {
 		Magnet: "magnet:?xt=urn:btih:path",
 	}}); err != nil {
 		t.Fatalf("SaveMagnetItems failed: %v", err)
+	}
+}
+
+
+// TestSaveMagnetItemsBatch verifies a batch insert runs as one transaction and
+// stores every row, including the ones after the first chunk boundary.
+func TestSaveMagnetItemsBatch(t *testing.T) {
+	s, err := NewWithPath(filepath.Join(t.TempDir(), "db.sqlite"))
+	if err != nil {
+		t.Fatalf("NewWithPath: %v", err)
+	}
+	defer s.Close()
+
+	const n = 120
+	items := make([]rsssite.MagnetItem, n)
+	for i := range items {
+		items[i] = rsssite.MagnetItem{
+			Title:  fmt.Sprintf("item-%03d", i),
+			Link:   fmt.Sprintf("http://example.test/%d", i),
+			Magnet: fmt.Sprintf("magnet:?xt=urn:btih:%040x&dn=item", i+1),
+		}
+	}
+	if err := s.SaveMagnetItems(items); err != nil {
+		t.Fatalf("SaveMagnetItems: %v", err)
+	}
+	var count int
+	if err := s.DBInstance.QueryRow("SELECT COUNT(*) FROM rss_items").Scan(&count); err != nil {
+		t.Fatalf("count rows: %v", err)
+	}
+	if count != n {
+		t.Errorf("stored rows = %d, want %d", count, n)
+	}
+	for _, idx := range []int{0, n / 2, n - 1} {
+		if !s.HasItem(items[idx].Magnet) {
+			t.Errorf("item %d was not stored", idx)
+		}
+	}
+	// Saving an empty batch is a no-op, not an error or an empty transaction.
+	if err := s.SaveMagnetItems(nil); err != nil {
+		t.Errorf("SaveMagnetItems(nil): %v", err)
 	}
 }

@@ -200,7 +200,8 @@ func (ag *Agent) addCloudTasks(magnetItems []rsssite.MagnetItem, config *rsssite
 		log.Printf("[%s] has 0 task\n", config.Name)
 		return
 	}
-	for i, items := range chunkBy(filterdItems, defaultChunkSize) {
+	chunks := chunkBy(filterdItems, defaultChunkSize)
+	for i, items := range chunks {
 		urls := make([]string, 0)
 		for _, item := range items {
 			urls = append(urls, item.Magnet)
@@ -211,8 +212,13 @@ func (ag *Agent) addCloudTasks(magnetItems []rsssite.MagnetItem, config *rsssite
 			return
 		}
 		log.Printf("[%s] [%s] add %d tasks\n", config.Name, config.Url, len(urls))
-		ag.StoreInstance.SaveMagnetItems(filterdItems)
-		if i != len(filterdItems)/defaultChunkSize {
+		// Record only the chunk just submitted. This used to save the whole
+		// filtered list on every iteration, re-inserting the earlier chunks (and
+		// duplicating their rows) as soon as there was more than one chunk.
+		if err := ag.StoreInstance.SaveMagnetItems(items); err != nil {
+			log.Printf("Save magnet items error: %v\n", err)
+		}
+		if i < len(chunks)-1 {
 			time.Sleep(time.Second * time.Duration(chunkDelay))
 		}
 	}
@@ -817,9 +823,19 @@ func (ag *Agent) ProcessRSSFeed(rssURL, cid, savepath, subKey string) ([]string,
 	// reports exactly what went through.
 	submitted := 0
 	base := 0 // index in names/magnets of the first entry of this chunk
-	for i, urls := range chunkBy(magnets, defaultChunkSize) {
+	// Persist the dedup cache once, not after every chunk: each Save serialises
+	// the whole cache to disk. An early return still flushes the chunks that
+	// already made it to 115.
+	saveDedup := func() {
+		if ag.Dedup != nil && submitted > 0 {
+			ag.Dedup.Save()
+		}
+	}
+	chunks := chunkBy(magnets, defaultChunkSize)
+	for i, urls := range chunks {
 		err := ag.addOffline(urls, cid, savepath)
 		if err != nil {
+			saveDedup()
 			log.Printf("[feed] error: %v", err)
 			return names[:submitted], fmt.Errorf("submit to 115 failed: %w", explainP115Error(err))
 		}
@@ -833,13 +849,13 @@ func (ag *Agent) ProcessRSSFeed(rssURL, cid, savepath, subKey string) ([]string,
 					namer.SetDisplayName(subKey, u, names[base+j])
 				}
 			}
-			ag.Dedup.Save()
 		}
 		base += len(urls)
-		if i != len(magnets)/defaultChunkSize {
+		if i < len(chunks)-1 {
 			time.Sleep(time.Second * time.Duration(chunkDelay))
 		}
 	}
+	saveDedup()
 	return names, nil
 }
 

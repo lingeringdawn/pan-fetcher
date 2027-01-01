@@ -15,6 +15,21 @@ gh workflow run release.yml -f promote=vX.Y.Z
 
 预览版不参与 `/releases/latest`，因此面板的检查更新与无人值守的 `docker pull` 都不会拿到未验证的构建。
 
+## v2.0.49
+
+### 性能优化
+- **聚合搜索结果处理与标签栏构建**：标签/字幕组正则由每次调用（以及每个标签）重编译改为包级编译；标签与字幕组由两次遍历合并为一次 `collectSearchFacets`；`applyKeywordFilter` 预计算小写关键词；`normalizeForMatch` 改为单遍小写归一化；`handleSearch` 使用包级分组正则。基准（Linux 4 核，基准测试已随仓库提供）：500 条结果构建标签+字幕组 13.4ms→1.9ms、18.5MB→0.63MB、22.1 万→1.37 万次分配；`/search` 端到端（60 条，含模板渲染）3.03ms→1.53ms、分配 2.58MB→0.84MB。
+- **媒体标题解析**：`media.ParseTitle` 路径中 6 个每次调用重编译的正则改为包级变量：96.8µs→67.2µs、单次分配 70.9KB→6.2KB（-91%）。
+- **设置读取缓存**：`loadWebSettings` 改为按路径+大小+mtime 校验的内存缓存，`saveWebSettings` 写入后同步更新；单次读取 2.9µs→0.57µs，减少每请求多次读盘与 JSON 解析。
+- **TMDB 并行请求**：发现页搜索、热门推荐与带筛选/排序的发现视图中，电影与剧集两个独立请求改为并行，首屏等待由两次上游往返降为一次（错误语义不变，Key 被拒仍整体报错）。
+- **Jackett 连接复用、并发安全与缓存节流**：HTTP Transport 调整空闲连接池（每主机 32、总 100、空闲 90s），清除代理时不再退回默认 Transport；Cookie jar 在 init 中安装，消除运行时写 `client.Jar` 的数据竞争；`handleSearch` 读取索引器缓存加锁；索引器页后台刷新增加 10s TTL 与单飞保护，避免每次打开页面都向 Jackett 发列表请求。
+- **订阅与存储写入**：`ProcessRSSFeed` 去重缓存由每个分块保存一次改为整轮结束（或提前失败时）保存一次；`addCloudTasks` 每个分块只保存刚提交的分块（原先每块重复保存全量列表，分块数>1 时会把前序条目重复插入）；修正分块循环末尾多余的等待；`store.SaveMagnetItems` 改为单事务+预编译语句批量插入。
+
+### 验证
+- 新增性能基准（`server/perf_bench_test.go`、`media/perf_bench_test.go`）与回归测试（TMDB 并行屏障测试、设置缓存、分面规则、关键词过滤、SQLite 批量写入、Jackett Transport）。
+- `go test ./...` 全通过；`go test -race ./server ./media ./jackett ./p115 ./store` 通过。
+- 完整梳理与后续建议见 `docs/performance-review.md`。
+
 ## v2.0.48
 
 ### 修复

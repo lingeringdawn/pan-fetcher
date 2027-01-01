@@ -97,15 +97,31 @@ func initSchema(db *sql.DB) error {
 }
 
 func (s *Store) SaveMagnetItems(items []rsssite.MagnetItem) error {
+	if len(items) == 0 {
+		return nil
+	}
+	// One explicit transaction with a prepared statement: every Exec used to be
+	// its own implicit transaction, so a batch of N items cost N SQLite commits
+	// (each with its own fsync).
+	tx, err := s.DBInstance.Begin()
+	if err != nil {
+		return err
+	}
+	stmt, err := tx.Prepare("INSERT INTO rss_items (`link`,`title`,`content`,`magnet`,`done`,`createdAt`,`updatedAt`) VALUES (?,?,?,?,?,?,?)")
+	if err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	defer stmt.Close()
+
 	now := time.Now()
 	for _, item := range items {
-		sql := "INSERT INTO rss_items (`link`,`title`,`content`,`magnet`,`done`,`createdAt`,`updatedAt`) VALUES (?,?,?,?,?,?,?)"
-		_, err := s.DBInstance.Exec(sql, item.Link, item.Title, item.Content, item.Magnet, 0, now, now)
-		if err != nil {
+		if _, err := stmt.Exec(item.Link, item.Title, item.Content, item.Magnet, 0, now, now); err != nil {
+			_ = tx.Rollback()
 			return err
 		}
 	}
-	return nil
+	return tx.Commit()
 }
 
 func (s *Store) HasItem(magnet string) bool {

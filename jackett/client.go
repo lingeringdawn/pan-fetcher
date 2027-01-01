@@ -18,10 +18,26 @@ import (
 )
 
 var (
-	client    = &http.Client{Timeout: 60 * time.Second}
+	client    = &http.Client{Timeout: 60 * time.Second, Transport: newTransport()}
 	cookieMu  sync.Mutex
 	cookieJar *cookiejar.Jar
 )
+
+// newTransport returns the transport used for Jackett API calls.
+//
+// A search fans out to every selected indexer at once, and subscriptions poll
+// Torznab repeatedly. The default transport keeps only two idle connections per
+// host, so those bursts kept closing and re-dialling (TCP+TLS each time). A
+// larger idle pool lets consecutive searches reuse the connections.
+// SetProxy("") used to reset the transport to nil (http.DefaultTransport),
+// throwing away any pooling configuration; both branches now use this helper.
+func newTransport() *http.Transport {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.MaxIdleConns = 100
+	t.MaxIdleConnsPerHost = 32
+	t.IdleConnTimeout = 90 * time.Second
+	return t
+}
 
 // requestTimeout bounds a single Jackett API call. It matches the client
 // timeout so the context is never the tighter of the two.
@@ -34,18 +50,22 @@ const requestTimeout = 60 * time.Second
 
 func init() {
 	cookieJar, _ = cookiejar.New(nil)
+	// Install the jar before any request can run. Login used to assign
+	// client.Jar while other goroutines were already issuing searches, which
+	// is a data race on the client struct.
+	client.Jar = cookieJar
 }
 
 // SetProxy configures an HTTP proxy for the Jackett client.
 func SetProxy(proxyURL string) {
 	if proxyURL == "" {
-		client.Transport = nil
+		client.Transport = newTransport()
 		return
 	}
 	if u, err := url.Parse(proxyURL); err == nil {
-		client.Transport = &http.Transport{
-			Proxy: http.ProxyURL(u),
-		}
+		t := newTransport()
+		t.Proxy = http.ProxyURL(u)
+		client.Transport = t
 	}
 }
 
@@ -109,8 +129,6 @@ func Login(cfg Config) error {
 		return fmt.Errorf("login failed — no auth cookie returned. Check admin password (HTTP %d: %s)", resp.StatusCode, strings.TrimSpace(string(body)))
 	}
 
-	// Apply the authenticated jar to the main client
-	client.Jar = cookieJar
 	return nil
 }
 

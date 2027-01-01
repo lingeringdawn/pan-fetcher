@@ -1,8 +1,10 @@
 package jackett
 
 import (
+	"net/http"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestCheckTorznabBody covers the discriminator that a status code alone cannot
@@ -86,5 +88,55 @@ func TestCheckTorznabBody(t *testing.T) {
 func TestCheckTorznabBodyJSON(t *testing.T) {
 	if err := checkTorznabBody([]byte(`{"error":"Invalid API key"}`)); err != nil {
 		t.Errorf("JSON body should not be treated as a Torznab error document: %v", err)
+	}
+}
+
+
+// TestNewTransportPoolsConnections pins the tuned Jackett transport: searches fan
+// out to many indexers at once and the default two idle connections per host
+// forced repeated TCP/TLS handshakes between searches.
+func TestNewTransportPoolsConnections(t *testing.T) {
+	tr := newTransport()
+	if tr.MaxIdleConnsPerHost != 32 {
+		t.Errorf("MaxIdleConnsPerHost = %d, want 32", tr.MaxIdleConnsPerHost)
+	}
+	if tr.MaxIdleConns != 100 {
+		t.Errorf("MaxIdleConns = %d, want 100", tr.MaxIdleConns)
+	}
+	if tr.IdleConnTimeout != 90*time.Second {
+		t.Errorf("IdleConnTimeout = %v, want 90s", tr.IdleConnTimeout)
+	}
+}
+
+// TestSetProxyKeepsPooledTransport verifies clearing the proxy restores a tuned
+// transport (it used to assign nil, falling back to http.DefaultTransport with
+// its 2 idle connections per host) and that setting one still installs the proxy.
+func TestSetProxyKeepsPooledTransport(t *testing.T) {
+	old := client.Transport
+	t.Cleanup(func() {
+		client.Transport = old
+		SetProxy("")
+	})
+	SetProxy("")
+	tr, ok := client.Transport.(*http.Transport)
+	if !ok || tr == nil {
+		t.Fatalf("Transport after clearing proxy = %T, want *http.Transport", client.Transport)
+	}
+	if tr.MaxIdleConnsPerHost != 32 || tr.MaxIdleConns != 100 {
+		t.Errorf("cleared-proxy transport lost pool tuning: idle/host=%d MaxIdleConns=%d", tr.MaxIdleConnsPerHost, tr.MaxIdleConns)
+	}
+	// The cleared state keeps the default transport's proxy behaviour
+	// (http.ProxyFromEnvironment), exactly as a nil Transport did before.
+	if tr.Proxy == nil {
+		t.Error("cleared-proxy transport should keep ProxyFromEnvironment like http.DefaultTransport")
+	}
+
+	SetProxy("http://127.0.0.1:7890")
+	tr, ok = client.Transport.(*http.Transport)
+	if !ok || tr.Proxy == nil {
+		t.Fatalf("Transport after setting proxy = %T, want *http.Transport with a proxy function", client.Transport)
+	}
+	if tr.MaxIdleConnsPerHost != 32 {
+		t.Errorf("proxied transport lost the pool tuning: MaxIdleConnsPerHost=%d", tr.MaxIdleConnsPerHost)
 	}
 }

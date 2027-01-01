@@ -339,42 +339,58 @@ func (c *TMDBClient) SearchAll(query string) (movies, tvShows []TMDBResult, err 
 	if c == nil || c.apiKey == "" {
 		return nil, nil, fmt.Errorf("TMDB API key not configured")
 	}
-	// Search movies
 	params := url.Values{}
 	params.Set("api_key", c.apiKey)
 	params.Set("query", query)
 	params.Set("language", "zh-CN")
 
-	movieURL := "https://api.themoviedb.org/3/search/movie?" + params.Encode()
-	var mr tmdbSearchResp
-	if err := c.getJSON(movieURL, &mr); err != nil {
-		return nil, nil, err
-	}
-	for i := range mr.Results {
-		mr.Results[i].MediaType = "movie"
-	}
-	movies = mr.Results
-	if len(movies) > 8 {
-		movies = movies[:8]
-	}
+	// The two searches are independent, so run them concurrently: sequentially
+	// a search waited for two upstream round trips before it could render.
+	var wg sync.WaitGroup
+	var movieErr, tvErr error
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		var mr tmdbSearchResp
+		if err := c.getJSON("https://api.themoviedb.org/3/search/movie?"+params.Encode(), &mr); err != nil {
+			movieErr = err
+			return
+		}
+		for i := range mr.Results {
+			mr.Results[i].MediaType = "movie"
+		}
+		movies = mr.Results
+		if len(movies) > 8 {
+			movies = movies[:8]
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		var tr tmdbSearchResp
+		if err := c.getJSON("https://api.themoviedb.org/3/search/tv?"+params.Encode(), &tr); err != nil {
+			tvErr = err
+			return
+		}
+		for i := range tr.Results {
+			tr.Results[i].MediaType = "tv"
+		}
+		tvShows = tr.Results
+		if len(tvShows) > 8 {
+			tvShows = tvShows[:8]
+		}
+	}()
+	wg.Wait()
 
-	// Search TV
-	tvURL := "https://api.themoviedb.org/3/search/tv?" + params.Encode()
-	var tr tmdbSearchResp
-	if err := c.getJSON(tvURL, &tr); err != nil {
-		if IsTMDBKeyError(err) {
+	if movieErr != nil {
+		return nil, nil, movieErr
+	}
+	if tvErr != nil {
+		if IsTMDBKeyError(tvErr) {
 			// A rejected key is not a partial result: returning the movies
 			// alone would look like the catalogue only has films.
-			return nil, nil, err
+			return nil, nil, tvErr
 		}
 		return movies, nil, nil // movies still ok
-	}
-	for i := range tr.Results {
-		tr.Results[i].MediaType = "tv"
-	}
-	tvShows = tr.Results
-	if len(tvShows) > 8 {
-		tvShows = tvShows[:8]
 	}
 	return movies, tvShows, nil
 }
@@ -645,35 +661,52 @@ func (c *TMDBClient) TrendingPage(page int) (movies, tvShows []TMDBResult, err e
 	params.Set("language", "zh-CN")
 	params.Set("page", fmt.Sprintf("%d", page))
 
-	// Trending movies
-	movieURL := "https://api.themoviedb.org/3/trending/movie/week?" + params.Encode()
-	var mr tmdbSearchResp
-	if err := c.getJSON(movieURL, &mr); err != nil {
-		return nil, nil, err
-	}
-	for i := range mr.Results {
-		mr.Results[i].MediaType = "movie"
-	}
-	movies = mr.Results
-	if len(movies) > 8 {
-		movies = movies[:8]
-	}
+	// The film and TV lists are separate endpoints and independent requests.
+	// Fetching them concurrently halves the latency of opening the discover page
+	// and of every "show more" page.
+	var wg sync.WaitGroup
+	var movieErr, tvErr error
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		var mr tmdbSearchResp
+		if err := c.getJSON("https://api.themoviedb.org/3/trending/movie/week?"+params.Encode(), &mr); err != nil {
+			movieErr = err
+			return
+		}
+		for i := range mr.Results {
+			mr.Results[i].MediaType = "movie"
+		}
+		movies = mr.Results
+		if len(movies) > 8 {
+			movies = movies[:8]
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		var tr tmdbSearchResp
+		if err := c.getJSON("https://api.themoviedb.org/3/trending/tv/week?"+params.Encode(), &tr); err != nil {
+			tvErr = err
+			return
+		}
+		for i := range tr.Results {
+			tr.Results[i].MediaType = "tv"
+		}
+		tvShows = tr.Results
+		if len(tvShows) > 8 {
+			tvShows = tvShows[:8]
+		}
+	}()
+	wg.Wait()
 
-	// Trending TV
-	tvURL := "https://api.themoviedb.org/3/trending/tv/week?" + params.Encode()
-	var tr tmdbSearchResp
-	if err := c.getJSON(tvURL, &tr); err != nil {
-		if IsTMDBKeyError(err) {
-			return nil, nil, err
+	if movieErr != nil {
+		return nil, nil, movieErr
+	}
+	if tvErr != nil {
+		if IsTMDBKeyError(tvErr) {
+			return nil, nil, tvErr
 		}
 		return movies, nil, nil
-	}
-	for i := range tr.Results {
-		tr.Results[i].MediaType = "tv"
-	}
-	tvShows = tr.Results
-	if len(tvShows) > 8 {
-		tvShows = tvShows[:8]
 	}
 	return movies, tvShows, nil
 }
