@@ -12,11 +12,14 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/lingeringdawn/pan-fetcher/internal/netguard"
 )
 
 // UpdateStatus reports the installed version against the latest release.
@@ -121,7 +124,8 @@ func CheckUpdate(ctx context.Context, dir string) UpdateStatus {
 	defer cancel()
 
 	client := &http.Client{Timeout: 0} // bounded by ctx
-	tag, url, err := fetchLatestRelease(ctx, client)
+	client.Transport = netguard.GuardedTransport(nil)
+	tag, url, _, err := fetchLatestRelease(ctx, client)
 	if err != nil {
 		st.Error = err.Error()
 		return st
@@ -235,7 +239,7 @@ func jackettDataDirs() []string {
 
 // fetchReleaseByTag returns the download URL of a specific release's asset.
 func fetchReleaseByTag(ctx context.Context, client *http.Client, tag string) (string, error) {
-	u := "https://api.github.com/repos/Jackett/Jackett/releases/tags/" + tag
+	u := "https://api.github.com/repos/Jackett/Jackett/releases/tags/" + url.PathEscape(tag)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return "", err
@@ -253,11 +257,14 @@ func fetchReleaseByTag(ctx context.Context, client *http.Client, tag string) (st
 	}
 
 	var rel releaseAsset
-	if err := json.NewDecoder(resp.Body).Decode(&rel); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&rel); err != nil {
 		return "", fmt.Errorf("解析 Jackett %s 发布信息失败: %w", tag, err)
 	}
 	want, err := assetNameForPlatform(platformArch())
 	if err != nil {
+		return "", err
+	}
+	if _, _, err := selectVerifiedAsset(ctx, client, rel.Assets, want); err != nil {
 		return "", err
 	}
 	for _, a := range rel.Assets {

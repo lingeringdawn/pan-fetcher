@@ -167,11 +167,16 @@ func Resolve(cli CLIParams, toml *TOMLConfig, tomlPath string, legacy *LegacyCon
 		cfg.Server.Port = 8115 // Default
 	}
 
-	// Domain priority: CLI domain > TOML domain > default "" (bind all)
+	// Domain priority: CLI domain > TOML domain > default loopback. Binding all
+	// interfaces now requires explicitly setting 0.0.0.0 (or a specific
+	// address), so a fresh installation is not reachable from the network until
+	// the operator asks for it.
 	if cli.DomainSet || cli.Domain != "" {
 		cfg.Server.Domain = cli.Domain
 	} else if toml != nil && toml.Server.Domain != "" {
 		cfg.Server.Domain = toml.Server.Domain
+	} else {
+		cfg.Server.Domain = "127.0.0.1"
 	}
 
 	// TLS: CLI cert/key > TOML cert/key

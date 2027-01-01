@@ -422,9 +422,13 @@ func TestEntryPointsShareOneRunner(t *testing.T) {
 	if n := strings.Count(src, "s.runSubscription("); n != 3 {
 		t.Errorf("expected 3 callers of runSubscription (scheduler, run-now, quick start), found %d", n)
 	}
-	// No direct calls should remain outside runSubscription itself.
-	if n := strings.Count(src, "Agent.ProcessRSSFeed("); n != 1 {
-		t.Errorf("expected 1 direct ProcessRSSFeed call (inside runSubscription), found %d", n)
+	// No direct calls should remain outside runSubscription itself. The agent
+	// is read through the accessor so swapping it cannot race with a run.
+	if n := strings.Count(src, "s.agent().ProcessRSSFeed("); n != 1 {
+		t.Errorf("expected 1 direct s.agent().ProcessRSSFeed call (inside runSubscription), found %d", n)
+	}
+	if n := strings.Count(src, "s.Agent.ProcessRSSFeed("); n != 0 {
+		t.Errorf("found %d unsynchronised s.Agent.ProcessRSSFeed calls", n)
 	}
 }
 

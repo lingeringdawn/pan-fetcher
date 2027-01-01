@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/flate"
 	"compress/gzip"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/lingeringdawn/pan-fetcher/config"
+	"github.com/lingeringdawn/pan-fetcher/internal/netguard"
 )
 
 var (
@@ -84,6 +86,15 @@ func getClientByReq(req *http.Request) *http.Client {
 	if clientMap[host] != nil {
 		return clientMap[host]
 	}
+	// Bound the per-host cache. Hosts are normally a short allowlist of feed
+	// sites, but a redirect/URL churn must not grow it without limit.
+	if len(clientMap) >= 64 {
+		for h, c := range clientMap {
+			c.CloseIdleConnections()
+			delete(clientMap, h)
+			break
+		}
+	}
 
 	var p func(*http.Request) (*urlPkg.URL, error)
 	curConfig, ok := ReqSiteConfig[host]
@@ -97,11 +108,16 @@ func getClientByReq(req *http.Request) *http.Client {
 		}
 	}
 	transport := &http.Transport{
-		Proxy:               p,
-		DisableCompression:  true,
-		TLSHandshakeTimeout: 10 * time.Second,
+		Proxy:                 p,
+		DisableCompression:    true,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ResponseHeaderTimeout: 20 * time.Second,
+		IdleConnTimeout:       90 * time.Second,
+		MaxIdleConns:          50,
+		MaxIdleConnsPerHost:   4,
 		// TLSClientConfig:     &tls.Config{InsecureSkipVerify: true},
 	}
+	transport.DialContext = netguard.DialContext
 	jar, _ := cookiejar.New(nil)
 	client = &http.Client{
 		Transport: transport,
@@ -132,7 +148,11 @@ func Request(method, url string, body io.Reader, headers map[string]string) (*ht
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
-	return client.Do(req)
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, sanitizeError(err)
+	}
+	return resp, nil
 }
 
 func GetByte(url string, headers map[string]string) ([]byte, error) {
@@ -159,9 +179,13 @@ func GetByte(url string, headers map[string]string) ([]byte, error) {
 	}
 	defer reader.Close()
 
-	body, err := io.ReadAll(reader)
+	const maxBodyBytes = 16 << 20
+	body, err := io.ReadAll(io.LimitReader(reader, maxBodyBytes+1))
 	if err != nil && err != io.EOF {
 		return nil, err
+	}
+	if len(body) > maxBodyBytes {
+		return nil, fmt.Errorf("response body exceeds %d MB", maxBodyBytes>>20)
 	}
 	return body, nil
 }
@@ -188,9 +212,13 @@ func PostJson(url string, body []byte, headers map[string]string) ([]byte, error
 	}
 	defer res.Body.Close()
 
-	body, err = io.ReadAll(res.Body)
+	const maxJSONBytes = 8 << 20
+	body, err = io.ReadAll(io.LimitReader(res.Body, maxJSONBytes+1))
 	if err != nil && err != io.EOF {
 		return nil, err
+	}
+	if len(body) > maxJSONBytes {
+		return nil, fmt.Errorf("response body exceeds %d MB", maxJSONBytes>>20)
 	}
 	return body, nil
 }
@@ -206,9 +234,13 @@ func PostForm(url string, data urlPkg.Values, headers map[string]string) ([]byte
 	}
 	defer res.Body.Close()
 
-	body, err := io.ReadAll(res.Body)
+	const maxFormBytes = 8 << 20
+	body, err := io.ReadAll(io.LimitReader(res.Body, maxFormBytes+1))
 	if err != nil && err != io.EOF {
 		return nil, err
+	}
+	if len(body) > maxFormBytes {
+		return nil, fmt.Errorf("response body exceeds %d MB", maxFormBytes>>20)
 	}
 	return body, nil
 }

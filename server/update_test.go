@@ -278,8 +278,12 @@ func TestPasswordLoadsAfterWorkingDirectoryChange(t *testing.T) {
 	InitDataDir(filepath.Join(dataDir, "db.sqlite"))
 	LoadPersistedPassword()
 
-	if webPassword != "s3cret" {
-		t.Fatalf("password not restored from the data dir: got %q", webPassword)
+	if !verifyPassword(webPassword, "s3cret") {
+		t.Fatalf("password not restored from the data dir (stored value is hashed)")
+	}
+	// The legacy plaintext value must have been migrated on disk.
+	if raw, err := os.ReadFile(filepath.Join(dataDir, "web-settings.json")); err == nil && strings.Contains(string(raw), `"s3cret"`) {
+		t.Errorf("legacy plaintext password was left in web-settings.json after load")
 	}
 }
 

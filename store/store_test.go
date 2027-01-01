@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	_ "github.com/mattn/go-sqlite3"
 	"github.com/lingeringdawn/pan-fetcher/rsssite"
+	_ "github.com/mattn/go-sqlite3"
 )
 
 func TestStore(t *testing.T) {
@@ -65,7 +65,6 @@ func TestNewWithPathCreatesParentDir(t *testing.T) {
 		t.Fatalf("SaveMagnetItems failed: %v", err)
 	}
 }
-
 
 // TestSaveMagnetItemsBatch verifies a batch insert runs as one transaction and
 // stores every row, including the ones after the first chunk boundary.

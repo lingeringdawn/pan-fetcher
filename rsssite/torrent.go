@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/lingeringdawn/pan-fetcher/config"
+	"github.com/lingeringdawn/pan-fetcher/internal/netguard"
 )
 
 // TorrentHashCache caches .torrent URL → info hash mappings.
@@ -166,7 +167,10 @@ func fastHTTPClient() *http.Client {
 		Proxy:                 proxyFunc,
 		TLSHandshakeTimeout:   5 * time.Second,
 		ResponseHeaderTimeout: 5 * time.Second,
+		IdleConnTimeout:       60 * time.Second,
+		MaxIdleConnsPerHost:   4,
 	}
+	transport.DialContext = netguard.DialContext
 	return &http.Client{
 		Transport: transport,
 		Timeout:   12 * time.Second,
@@ -183,7 +187,15 @@ func downloadTorrentFast(torrentURL string) ([]byte, error) {
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("http %d", resp.StatusCode)
 	}
-	return io.ReadAll(resp.Body)
+	const maxTorrentBytes = 8 << 20
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxTorrentBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxTorrentBytes {
+		return nil, fmt.Errorf("torrent file exceeds %d MB", maxTorrentBytes>>20)
+	}
+	return data, nil
 }
 
 func torrentInfoHash(data []byte) (string, error) {

@@ -59,7 +59,13 @@ func TestExplicitEmptyPasswordClears(t *testing.T) {
 	webPassword = "original-secret"
 	withTempWebSettings(t, `{"web_password":"original-secret"}`)
 
+	// Clearing is now an explicit choice: the password field is never
+	// pre-filled, so an empty field alone must keep the current password.
 	postSettings(t, &Server{}, url.Values{"web_password": {""}})
+	if webPassword == "" {
+		t.Fatal("an empty password field without the clear marker must not disable authentication")
+	}
+	postSettings(t, &Server{}, url.Values{"web_password": {""}, "web_password_clear": {"1"}})
 
 	if webPassword != "" {
 		t.Errorf("an explicitly empty password should clear it, got %q", webPassword)

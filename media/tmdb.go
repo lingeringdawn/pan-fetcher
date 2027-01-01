@@ -11,13 +11,74 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/lingeringdawn/pan-fetcher/internal/netguard"
 )
+
+const (
+	tmdbCacheTTL     = time.Hour
+	tmdbCacheMaxSize = 4096
+)
+
+type tmdbCacheEntry struct {
+	result  *TMDBResult
+	expires time.Time
+}
+
+// tmdbResultCache is a bounded, TTL-expiring cache. The previous sync.Map grew
+// without limit for the lifetime of the process.
+type tmdbResultCache struct {
+	mu      sync.Mutex
+	entries map[string]tmdbCacheEntry
+}
+
+func (c *tmdbResultCache) load(key string) (*TMDBResult, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	e, ok := c.entries[key]
+	if !ok {
+		return nil, false
+	}
+	if time.Now().After(e.expires) {
+		delete(c.entries, key)
+		return nil, false
+	}
+	return e.result, true
+}
+
+func (c *tmdbResultCache) store(key string, result *TMDBResult) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.entries == nil {
+		c.entries = make(map[string]tmdbCacheEntry)
+	}
+	now := time.Now()
+	if len(c.entries) >= tmdbCacheMaxSize {
+		for k, e := range c.entries {
+			if now.After(e.expires) {
+				delete(c.entries, k)
+			}
+		}
+		// Still full of live entries: drop an arbitrary tenth to make room.
+		if len(c.entries) >= tmdbCacheMaxSize {
+			drop := tmdbCacheMaxSize / 10
+			for k := range c.entries {
+				delete(c.entries, k)
+				drop--
+				if drop <= 0 {
+					break
+				}
+			}
+		}
+	}
+	c.entries[key] = tmdbCacheEntry{result: result, expires: now.Add(tmdbCacheTTL)}
+}
 
 // TMDBClient wraps the TMDB API v3.
 type TMDBClient struct {
 	apiKey string
 	http   *http.Client
-	cache  sync.Map
+	cache  tmdbResultCache
 }
 
 // TMDBError is returned when TMDB answers with an HTTP error status.
@@ -50,28 +111,28 @@ func IsTMDBKeyError(err error) bool {
 
 // TMDBResult is a search or detail result from TMDB.
 type TMDBResult struct {
-	TMDBID        int      `json:"id"`
-	Title         string   `json:"title"`
-	OriginalTitle string   `json:"original_title"`
-	Name          string   `json:"name"`
-	OriginalName  string   `json:"original_name"`
-	MediaType     string   `json:"media_type"`
-	Year       string   `json:"release_date"`
-	FirstAir   string   `json:"first_air_date"`
-	Overview   string   `json:"overview"`
-	PosterPath string   `json:"poster_path"`
-	Backdrop   string   `json:"backdrop_path"`
-	VoteAvg    float64  `json:"vote_average"`
-	VoteCount  int      `json:"vote_count"`
-	Runtime    int      `json:"runtime"`
-	NumSeasons int      `json:"number_of_seasons"`
-	NumEps     int      `json:"number_of_episodes"`
-	Status     string   `json:"status"`
-	Tagline    string   `json:"tagline"`
-	Homepage   string   `json:"homepage"`
-	AltTitles  []string `json:"-"` // populated from alternative_titles
-	Seasons    []TMDBSeason `json:"seasons,omitempty"`
-	Genres     []TMDBGenre  `json:"genres,omitempty"`
+	TMDBID        int          `json:"id"`
+	Title         string       `json:"title"`
+	OriginalTitle string       `json:"original_title"`
+	Name          string       `json:"name"`
+	OriginalName  string       `json:"original_name"`
+	MediaType     string       `json:"media_type"`
+	Year          string       `json:"release_date"`
+	FirstAir      string       `json:"first_air_date"`
+	Overview      string       `json:"overview"`
+	PosterPath    string       `json:"poster_path"`
+	Backdrop      string       `json:"backdrop_path"`
+	VoteAvg       float64      `json:"vote_average"`
+	VoteCount     int          `json:"vote_count"`
+	Runtime       int          `json:"runtime"`
+	NumSeasons    int          `json:"number_of_seasons"`
+	NumEps        int          `json:"number_of_episodes"`
+	Status        string       `json:"status"`
+	Tagline       string       `json:"tagline"`
+	Homepage      string       `json:"homepage"`
+	AltTitles     []string     `json:"-"` // populated from alternative_titles
+	Seasons       []TMDBSeason `json:"seasons,omitempty"`
+	Genres        []TMDBGenre  `json:"genres,omitempty"`
 }
 
 // PosterURL returns the full poster image URL (w200 size).
@@ -139,14 +200,22 @@ type tmdbSearchResp struct {
 
 // NewTMDBClient creates a new TMDB API client.
 func NewTMDBClient(apiKey string) *TMDBClient {
+	return newTMDBClient(apiKey, getTMDBProxy())
+}
+
+func newTMDBClient(apiKey, proxy string) *TMDBClient {
 	transport := &http.Transport{
 		Proxy: http.ProxyFromEnvironment,
 	}
-	if tmdbProxyURL != "" {
-		if u, err := url.Parse(tmdbProxyURL); err == nil {
+	if proxy != "" {
+		if u, err := url.Parse(proxy); err == nil {
 			transport.Proxy = http.ProxyURL(u)
 		}
 	}
+	transport.DialContext = netguard.DialContext
+	transport.TLSHandshakeTimeout = 10 * time.Second
+	transport.ResponseHeaderTimeout = 15 * time.Second
+	transport.IdleConnTimeout = 90 * time.Second
 	return &TMDBClient{
 		apiKey: apiKey,
 		http:   &http.Client{Timeout: 10 * time.Second, Transport: transport},
@@ -172,18 +241,28 @@ func (c *TMDBClient) getJSON(endpoint string, dst interface{}) error {
 		_ = json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&body)
 		return &TMDBError{StatusCode: resp.StatusCode, StatusMessage: body.StatusMessage}
 	}
-	return json.NewDecoder(resp.Body).Decode(dst)
+	return json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(dst)
 }
 
-var tmdbProxyURL string
+var (
+	tmdbProxyURL string
+	tmdbGlobalMu sync.RWMutex
+)
+
+func getTMDBProxy() string {
+	tmdbGlobalMu.RLock()
+	defer tmdbGlobalMu.RUnlock()
+	return tmdbProxyURL
+}
 
 // SetTMDBProxy sets the HTTP proxy for TMDB API calls.
 func SetTMDBProxy(proxyURL string) {
+	tmdbGlobalMu.Lock()
 	tmdbProxyURL = proxyURL
-	// Re-init default client if already created
 	if DefaultTMDB != nil {
-		DefaultTMDB = NewTMDBClient(DefaultTMDB.apiKey)
+		DefaultTMDB = newTMDBClient(DefaultTMDB.apiKey, proxyURL)
 	}
+	tmdbGlobalMu.Unlock()
 }
 
 // Search searches TMDB for a title.
@@ -193,8 +272,9 @@ func (c *TMDBClient) Search(query string, mediaType string) (*TMDBResult, error)
 	}
 
 	cacheKey := mediaType + ":" + query
-	if cached, ok := c.cache.Load(cacheKey); ok {
-		return cached.(*TMDBResult), nil
+	if cached, ok := c.cache.load(cacheKey); ok {
+		copy := *cached
+		return &copy, nil
 	}
 
 	var results []TMDBResult
@@ -217,7 +297,7 @@ func (c *TMDBClient) Search(query string, mediaType string) (*TMDBResult, error)
 	// Get details for best match
 	c.fillDetails(best)
 
-	c.cache.Store(cacheKey, best)
+	c.cache.store(cacheKey, best)
 	return best, nil
 }
 
@@ -274,7 +354,7 @@ func (c *TMDBClient) fillDetails(result *TMDBResult) {
 	defer resp.Body.Close()
 
 	var detail TMDBResult
-	if err := json.NewDecoder(resp.Body).Decode(&detail); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&detail); err != nil {
 		return
 	}
 	result.Seasons = detail.Seasons
@@ -326,12 +406,21 @@ var DefaultTMDB *TMDBClient
 // An empty key clears the client: keeping the old one would leave the discover
 // page working with a key the settings page no longer shows.
 func InitTMDB(apiKey string) {
+	tmdbGlobalMu.Lock()
+	defer tmdbGlobalMu.Unlock()
 	apiKey = strings.TrimSpace(apiKey)
 	if apiKey == "" {
 		DefaultTMDB = nil
 		return
 	}
-	DefaultTMDB = NewTMDBClient(apiKey)
+	DefaultTMDB = newTMDBClient(apiKey, tmdbProxyURL)
+}
+
+// GetTMDB returns the current global TMDB client, or nil when no key is set.
+func GetTMDB() *TMDBClient {
+	tmdbGlobalMu.RLock()
+	defer tmdbGlobalMu.RUnlock()
+	return DefaultTMDB
 }
 
 // SearchAll searches both movies and TV shows from TMDB, returning top results.

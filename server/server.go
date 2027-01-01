@@ -2,10 +2,12 @@ package server
 
 import (
 	"archive/tar"
+	"bytes"
 	"compress/gzip"
 	"context"
-	"crypto/rand"
 	"crypto/sha1"
+	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -14,6 +16,7 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -31,6 +34,8 @@ import (
 
 	"github.com/lingeringdawn/pan-fetcher/config"
 	"github.com/lingeringdawn/pan-fetcher/indexer"
+	"github.com/lingeringdawn/pan-fetcher/internal/atomicfile"
+	"github.com/lingeringdawn/pan-fetcher/internal/netguard"
 	"github.com/lingeringdawn/pan-fetcher/jackett"
 	"github.com/lingeringdawn/pan-fetcher/keywordfilter"
 	"github.com/lingeringdawn/pan-fetcher/media"
@@ -65,21 +70,22 @@ type Agent interface {
 }
 
 type Server struct {
-	Agent     Agent
-	Port      int
-	Domain    string // Bind domain, e.g. "example.com" or "0.0.0.0"
-	CertFile  string // TLS certificate
-	KeyFile   string // TLS private key
-	ProxyHTTP string
-	WeworkWH  string // WeChat Work webhook
+	Agent                Agent
+	agentMu              sync.RWMutex
+	Port                 int
+	Domain               string // Bind domain, e.g. "example.com" or "0.0.0.0"
+	CertFile             string // TLS certificate
+	KeyFile              string // TLS private key
+	ProxyHTTP            string
+	WeworkWH             string // WeChat Work webhook
 	JackettURL           string
 	JackettAPIKey        string
 	JackettAdminPassword string
-	jackettActive map[string]bool           // jackett indexer IDs that are activated
-	jackettActiveMu sync.Mutex
-	jackettCache  []jackett.IndexerInfo
-	jackettCacheMu sync.Mutex
-	jackettCacheTime time.Time
+	jackettActive        map[string]bool // jackett indexer IDs that are activated
+	jackettActiveMu      sync.Mutex
+	jackettCache         []jackett.IndexerInfo
+	jackettCacheMu       sync.Mutex
+	jackettCacheTime     time.Time
 	// jackettRefreshing is true while a background refresh is in flight, so
 	// repeated page loads cannot stack overlapping Jackett list requests.
 	jackettRefreshing bool
@@ -91,13 +97,15 @@ type Server struct {
 	webSettingsPath    string
 	webSettingsSize    int64
 	webSettingsModTime time.Time
-	startTime time.Time
-	fsCache   map[string]fsCacheEntry
-	fsCacheMu sync.Mutex
+	startTime          time.Time
+	fsCache            map[string]fsCacheEntry
+	fsCacheMu          sync.Mutex
 
 	// Lightweight caches for expensive per-request operations
+	connCheckMu       sync.Mutex
 	connCheckLoggedIn bool
 	connCheckTime     time.Time
+	taskCountMu       sync.Mutex
 	taskCountCache    int
 	taskCountCacheAt  time.Time
 	entryCache        map[string]p115pkg.DirEntry
@@ -107,6 +115,14 @@ type Server struct {
 	// the settings page can report it without issuing its own GitHub request.
 	updateNotice   string
 	updateNoticeMu sync.Mutex
+
+	// httpClients caches one client per proxy URL so repeated GitHub/update
+	// calls reuse connections instead of building a Transport each time.
+	httpClientsMu sync.Mutex
+	httpClients   map[string]*http.Client
+
+	// cfgMu guards the connection settings mutated by the settings page.
+	cfgMu sync.RWMutex
 }
 
 type fsCacheEntry struct {
@@ -119,7 +135,17 @@ func (s *Server) SetAgent(a Agent) {
 	if pa, ok := a.(*p115pkg.Agent); ok {
 		pa.Dedup = globalDedup
 	}
+	s.agentMu.Lock()
 	s.Agent = a
+	s.agentMu.Unlock()
+}
+
+// agent returns the current 115 agent under the lock. Callers that need a
+// consistent view across several calls should keep the returned value.
+func (s *Server) agent() Agent {
+	s.agentMu.RLock()
+	defer s.agentMu.RUnlock()
+	return s.Agent
 }
 
 func (s *Server) invalidateFSCache(dirID string) {
@@ -179,7 +205,7 @@ type dashboardData struct {
 	SearchKeyword string
 	PageSize      int
 	SearchErrors  map[string]string
-	SearchSort     string
+	SearchSort    string
 	// SearchSortDir is "asc" / "desc" while a column sort is active and "" in
 	// the "取消排序" state.
 	SearchSortDir  string
@@ -189,35 +215,35 @@ type dashboardData struct {
 	// its own per-tab snapshot from sessionStorage).
 	SearchPayloadJSON template.JS
 	SavedSearches     []savedSearch
-	IndexerList    []indexer.IndexerInfo
-	JackettLibrary []jackett.IndexerInfo
-	DedupEntries   []dedupEntry
-	DashStats       dashStats
+	IndexerList       []indexer.IndexerInfo
+	JackettLibrary    []jackett.IndexerInfo
+	DedupEntries      []dedupEntry
+	DashStats         dashStats
 	// Issues are the unresolved runtime problems shown at the top of the
 	// dashboard (subscription failures, expired login, unreachable upstreams,
 	// rejected notifications). Persisted in issues.json.
 	Issues               []issueView
-	HasAgent        bool
-	HasPassword     bool
-	NotifyLog       bool
-	Timezone        string
-	TimezoneOptions map[string]string
+	HasAgent             bool
+	HasPassword          bool
+	NotifyLog            bool
+	Timezone             string
+	TimezoneOptions      map[string]string
 	JackettURL           string
 	JackettAPIKey        string
 	JackettAdminPassword string
 	// JackettMode is "managed" or "external"; empty is treated as managed.
-	JackettMode          string
+	JackettMode string
 	// FilterSearchTitle reflects the aggregated-search title filter.
-	FilterSearchTitle   bool
-	TMDBAPIKey           string
+	FilterSearchTitle bool
+	TMDBAPIKey        string
 	// TMDBMissing is true when no TMDB API key is saved; the discover page then
 	// shows setup guidance instead of empty result grids.
-	TMDBMissing          bool
+	TMDBMissing bool
 	// JackettInstalled reports whether a built-in Jackett binary exists in the
 	// managed install dir. The settings page offers install or uninstall, never both.
-	JackettInstalled     bool
-	AboutVersion         string
-	AutoUpdate      bool
+	JackettInstalled bool
+	AboutVersion     string
+	AutoUpdate       bool
 }
 
 type dashStats struct {
@@ -589,7 +615,7 @@ func (d *dedupCache) saveLocked() {
 		log.Printf("[dedup] save marshal error: %v", err)
 		return
 	}
-	if err := os.WriteFile(dedupCachePath, data, 0644); err != nil {
+	if err := atomicfile.WriteFile(dedupCachePath, data, 0600); err != nil {
 		log.Printf("[dedup] save write error: %v", err)
 	}
 }
@@ -710,20 +736,18 @@ func extractInfoHashFromMagnet(magnet string) string {
 	return ""
 }
 
-
-
 type webSettings struct {
-	Lang          string `json:"lang"`
-	ChunkSize     int    `json:"chunk_size"`
-	ChunkDelay    int    `json:"chunk_delay"`
-	CooldownMin   int    `json:"cooldown_min"`
-	CooldownMax   int    `json:"cooldown_max"`
-	WebPassword   string `json:"web_password"`
-	SubsInterval  int    `json:"subs_interval"`
+	Lang         string `json:"lang"`
+	ChunkSize    int    `json:"chunk_size"`
+	ChunkDelay   int    `json:"chunk_delay"`
+	CooldownMin  int    `json:"cooldown_min"`
+	CooldownMax  int    `json:"cooldown_max"`
+	WebPassword  string `json:"web_password"`
+	SubsInterval int    `json:"subs_interval"`
 	// Notification destinations and their per-event subscriptions live in
 	// webhooks.json; only the throttled log push and the timezone remain here.
-	NotifyLog     bool   `json:"notify_log"`
-	Timezone      string `json:"timezone"`
+	NotifyLog            bool   `json:"notify_log"`
+	Timezone             string `json:"timezone"`
 	JackettURL           string `json:"jackett_url"`
 	JackettAPIKey        string `json:"jackett_apikey"`
 	JackettAdminPassword string `json:"jackett_admin_password"`
@@ -731,12 +755,12 @@ type webSettings struct {
 	// installs and runs it, "external" means the user runs their own instance.
 	// It only changes which controls the settings page offers; the connection
 	// details above are used either way.
-	JackettMode          string `json:"jackett_mode"`
+	JackettMode string `json:"jackett_mode"`
 	// FilterSearchTitle drops aggregated results whose title does not contain
 	// the query. It is a pointer so "never set" is distinguishable from "set to
 	// false": the feature defaults to on, and a plain bool would silently turn
 	// it off for every configuration written before it existed.
-	FilterSearchTitle *bool `json:"filter_search_title,omitempty"`
+	FilterSearchTitle *bool  `json:"filter_search_title,omitempty"`
 	TMDBAPIKey        string `json:"tmdb_apikey"`
 	PageSize          int    `json:"page_size"`
 	AutoUpdate        bool   `json:"auto_update"`
@@ -822,7 +846,7 @@ func (s *Server) loadWebSettings() webSettings {
 func (s *Server) saveWebSettings(ws webSettings) {
 	data, _ := json.MarshalIndent(ws, "", "  ")
 	path := s.dataFile("web-settings.json")
-	if err := os.WriteFile(path, data, 0644); err != nil {
+	if err := atomicfile.WriteFile(path, data, 0600); err != nil {
 		// Make sure the next read does not serve the pre-write cached copy.
 		s.webSettingsMu.Lock()
 		s.webSettingsPath = ""
@@ -867,15 +891,81 @@ func (s *Server) saveJackettEnabled() {
 		ids = append(ids, id)
 	}
 	data, _ := json.Marshal(ids)
-	os.WriteFile(s.dataFile("jackett-enabled.json"), data, 0644)
+	_ = atomicfile.WriteFile(s.dataFile("jackett-enabled.json"), data, 0600)
+}
+
+func (s *Server) proxyHTTP() string {
+	s.cfgMu.RLock()
+	defer s.cfgMu.RUnlock()
+	return s.ProxyHTTP
+}
+
+func (s *Server) setProxyHTTP(v string) {
+	s.cfgMu.Lock()
+	s.ProxyHTTP = v
+	s.cfgMu.Unlock()
+}
+
+func (s *Server) jackettURL() string {
+	s.cfgMu.RLock()
+	defer s.cfgMu.RUnlock()
+	return s.JackettURL
+}
+
+func (s *Server) jackettAPIKey() string {
+	s.cfgMu.RLock()
+	defer s.cfgMu.RUnlock()
+	return s.JackettAPIKey
+}
+
+func (s *Server) jackettAdminPassword() string {
+	s.cfgMu.RLock()
+	defer s.cfgMu.RUnlock()
+	return s.JackettAdminPassword
+}
+
+func (s *Server) setJackettFields(url, apiKey, adminPassword string) {
+	s.cfgMu.Lock()
+	s.JackettURL = url
+	s.JackettAPIKey = apiKey
+	s.JackettAdminPassword = adminPassword
+	s.cfgMu.Unlock()
+}
+
+// isAgentLoggedIn caches the 115 connection check for 60 seconds. The lock is
+// held across the (bounded) network check so concurrent page loads cannot all
+// race to perform it at once.
+func (s *Server) isAgentLoggedIn(agent Agent) bool {
+	s.connCheckMu.Lock()
+	defer s.connCheckMu.Unlock()
+	if time.Since(s.connCheckTime) < 60*time.Second {
+		return s.connCheckLoggedIn
+	}
+	ok := agent.TestConnection() == nil
+	s.connCheckLoggedIn = ok
+	s.connCheckTime = time.Now()
+	return ok
+}
+
+func (s *Server) setTaskCount(n int) {
+	s.taskCountMu.Lock()
+	s.taskCountCache = n
+	s.taskCountCacheAt = time.Now()
+	s.taskCountMu.Unlock()
+}
+
+func (s *Server) taskCount() int {
+	s.taskCountMu.Lock()
+	defer s.taskCountMu.Unlock()
+	return s.taskCountCache
 }
 
 // jackettConfig returns a jackett.Config populated from server settings.
 func (s *Server) jackettConfig() jackett.Config {
 	return jackett.Config{
-		URL:           s.JackettURL,
-		APIKey:        s.JackettAPIKey,
-		AdminPassword: s.JackettAdminPassword,
+		URL:           s.jackettURL(),
+		APIKey:        s.jackettAPIKey(),
+		AdminPassword: s.jackettAdminPassword(),
 	}
 }
 
@@ -883,7 +973,7 @@ func (s *Server) jackettConfig() jackett.Config {
 // the minimum needed to search. Jackett is the only search backend, so this
 // gates every search entry point.
 func (s *Server) jackettConfigured() bool {
-	return strings.TrimSpace(s.JackettURL) != "" && strings.TrimSpace(s.JackettAPIKey) != ""
+	return strings.TrimSpace(s.jackettURL()) != "" && strings.TrimSpace(s.jackettAPIKey()) != ""
 }
 
 // handleJKAddToJackett adds an indexer to the linked Jackett instance via API.
@@ -894,7 +984,7 @@ func writeJSON(w http.ResponseWriter, ok bool, msg string) {
 }
 
 func (s *Server) handleJKAddToJackett(w http.ResponseWriter, r *http.Request, id string) {
-	if s.JackettURL == "" || s.JackettAPIKey == "" {
+	if s.jackettURL() == "" || s.jackettAPIKey() == "" {
 		writeJSON(w, false, "Jackett not configured")
 		return
 	}
@@ -923,7 +1013,7 @@ func (s *Server) handleJKAddToJackett(w http.ResponseWriter, r *http.Request, id
 }
 
 func (s *Server) handleJKRemoveFromJackett(w http.ResponseWriter, r *http.Request, id string) {
-	if s.JackettURL == "" || s.JackettAPIKey == "" {
+	if s.jackettURL() == "" || s.jackettAPIKey() == "" {
 		writeJSON(w, false, "Jackett not configured")
 		return
 	}
@@ -956,8 +1046,8 @@ type logBuffer struct {
 	mu      sync.Mutex
 	buf     []string
 	size    int
-	pos     int   // total lines written (wraps via modulo)
-	wrapped bool  // true after first wrap-around
+	pos     int  // total lines written (wraps via modulo)
+	wrapped bool // true after first wrap-around
 }
 
 func newLogBuffer(size int) *logBuffer {
@@ -1045,13 +1135,13 @@ func (w *tzLogWriter) Write(p []byte) (int, error) {
 var tzWriter = &tzLogWriter{out: io.MultiWriter(logBuf, os.Stderr, &notifyLogWriter{})}
 
 var timezones = map[string]string{
-	"":                  "系统默认",
-	"Asia/Shanghai":     "Asia/Shanghai",
-	"Asia/Tokyo":        "Asia/Tokyo",
-	"Asia/Hong_Kong":    "Asia/Hong_Kong",
-	"UTC":               "UTC",
-	"Europe/London":     "Europe/London",
-	"America/New_York":  "America/New_York",
+	"":                    "系统默认",
+	"Asia/Shanghai":       "Asia/Shanghai",
+	"Asia/Tokyo":          "Asia/Tokyo",
+	"Asia/Hong_Kong":      "Asia/Hong_Kong",
+	"UTC":                 "UTC",
+	"Europe/London":       "Europe/London",
+	"America/New_York":    "America/New_York",
 	"America/Los_Angeles": "America/Los_Angeles",
 }
 
@@ -1089,18 +1179,47 @@ func formatTimeInTZ(t time.Time, tz string) string {
 
 var (
 	webPassword string
-	webSessions = make(map[string]bool)
+	webPwdMu    sync.RWMutex
+	// webSessions maps a session token to its server-side expiry. Tokens are
+	// removed once expired; changing the password revokes every token.
+	webSessions = make(map[string]time.Time)
 	webSessMu   sync.Mutex
+	// feedToken authorises the loopback-only /rss/search requests issued by the
+	// subscription runner without a web session. It is random per process.
+	feedToken = randomToken(32)
 )
 
+func currentWebPassword() string {
+	webPwdMu.RLock()
+	defer webPwdMu.RUnlock()
+	return webPassword
+}
+
+func setWebPasswordValue(v string) {
+	webPwdMu.Lock()
+	webPassword = v
+	webPwdMu.Unlock()
+}
+
 // SetPassword configures the web login password. Empty means no auth required.
+// A non-empty password is stored only as a PBKDF2 hash in memory.
 func SetPassword(pw string) {
-	webPassword = pw
+	pw = sanitizePassword(pw)
+	if pw == "" {
+		setWebPasswordValue("")
+		return
+	}
+	hash, err := hashPassword(pw)
+	if err != nil {
+		log.Printf("[auth] failed to hash password: %v", err)
+		return
+	}
+	setWebPasswordValue(hash)
 }
 
 // LoadPersistedPassword reads the password from web-settings.json if not already set via CLI.
 func LoadPersistedPassword() {
-	if webPassword != "" {
+	if currentWebPassword() != "" {
 		return // CLI flag takes precedence
 	}
 	data, err := os.ReadFile(resolveDataFile("web-settings.json"))
@@ -1114,28 +1233,72 @@ func LoadPersistedPassword() {
 		return
 	}
 	if ws.WebPassword != "" {
-		webPassword = ws.WebPassword
+		// Legacy installs stored the password in plaintext. Upgrade it to a hash
+		// and rewrite the file with owner-only permissions.
+		setWebPasswordValue(migrateLegacyPasswordHash(ws.WebPassword))
 	}
 }
 
+// EnsureInitialWebPassword gives a brand-new installation a random password
+// instead of leaving the panel open until the operator notices. Existing
+// installations (web-settings.json present) are left untouched so an operator
+// who deliberately disabled the password is not locked out.
+//
+// It returns the generated plaintext exactly once, for printing to the log.
+func EnsureInitialWebPassword() (string, error) {
+	if currentWebPassword() != "" {
+		return "", nil
+	}
+	path := resolveDataFile("web-settings.json")
+	if _, err := os.Stat(path); err == nil {
+		log.Printf("[auth] WARNING: web login password is not set; the panel is accessible without authentication")
+		return "", nil
+	}
+	pw, err := generatePassword(12)
+	if err != nil {
+		return "", err
+	}
+	hash, err := hashPassword(pw)
+	if err != nil {
+		return "", err
+	}
+	s := &Server{}
+	ws := s.loadWebSettings()
+	ws.WebPassword = hash
+	s.saveWebSettings(ws)
+	setWebPasswordValue(hash)
+	return pw, nil
+}
+
 func newSessionToken() string {
-	b := make([]byte, 16)
-	rand.Read(b)
-	return hex.EncodeToString(b)
+	return randomToken(16)
+}
+
+func createSession(token string) {
+	now := time.Now()
+	webSessMu.Lock()
+	for k, exp := range webSessions {
+		if now.After(exp) {
+			delete(webSessions, k)
+		}
+	}
+	webSessions[token] = now.Add(sessionTTL)
+	webSessMu.Unlock()
+}
+
+func revokeAllSessions() {
+	webSessMu.Lock()
+	webSessions = make(map[string]time.Time)
+	webSessMu.Unlock()
 }
 
 func (s *Server) authCheck(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if webPassword == "" {
+		if currentWebPassword() == "" {
 			next(w, r)
 			return
 		}
-		// Allow login page and static resources
-		if r.URL.Path == "/login" || r.URL.Path == "/login/qrcode" || r.URL.Path == "/login/cookies" {
-			next(w, r)
-			return
-		}
-		// Check session cookie
+		w.Header().Set("Cache-Control", "no-store")
 		cookie, err := r.Cookie("r2c_session")
 		if err != nil || !validSession(cookie.Value) {
 			http.Redirect(w, r, "/login", http.StatusSeeOther)
@@ -1146,15 +1309,23 @@ func (s *Server) authCheck(next http.HandlerFunc) http.HandlerFunc {
 }
 
 func validSession(token string) bool {
+	if token == "" {
+		return false
+	}
 	webSessMu.Lock()
 	defer webSessMu.Unlock()
-	return webSessions[token]
+	exp, ok := webSessions[token]
+	if !ok {
+		return false
+	}
+	if time.Now().After(exp) {
+		delete(webSessions, token)
+		return false
+	}
+	return true
 }
 
 // ---------- i18n ----------
-
-
-
 
 // ---------- server lifecycle ----------
 
@@ -1170,19 +1341,17 @@ func New(agent *p115pkg.Agent, port int) *Server {
 	InitDataDir(s.databasePathAbs())
 	// Pre-load Jackett settings from web-settings.json
 	ws := s.loadWebSettings()
-	s.JackettURL = ws.JackettURL
-	s.JackettAPIKey = ws.JackettAPIKey
-	s.JackettAdminPassword = ws.JackettAdminPassword
+	s.setJackettFields(ws.JackettURL, ws.JackettAPIKey, ws.JackettAdminPassword)
 	// Restore language preference from persisted settings
-	if ws.Lang != "" && s.Agent != nil {
-		st := s.Agent.GetSettings()
+	if ws.Lang != "" && s.agent() != nil {
+		st := s.agent().GetSettings()
 		st.Lang = ws.Lang
-		s.Agent.UpdateSettings(st)
+		s.agent().UpdateSettings(st)
 	}
 	// Apply proxy to Jackett client (same as engine)
 	cfg, _, _ := config.LoadWithOptions(config.CLIParams{}, config.LoadOptions{})
 	if cfg.Proxy.HTTP != "" {
-		s.ProxyHTTP = cfg.Proxy.HTTP
+		s.setProxyHTTP(cfg.Proxy.HTTP)
 		jackett.SetProxy(cfg.Proxy.HTTP)
 		media.SetTMDBProxy(cfg.Proxy.HTTP)
 	}
@@ -1191,7 +1360,7 @@ func New(agent *p115pkg.Agent, port int) *Server {
 		media.InitTMDB(ws.TMDBAPIKey)
 	}
 	// Warm Jackett cache in background
-	if s.JackettURL != "" && s.JackettAPIKey != "" {
+	if s.jackettURL() != "" && s.jackettAPIKey() != "" {
 		go func() {
 			if jk, err := jackett.ListIndexers(s.jackettConfig()); err == nil {
 				s.jackettCacheMu.Lock()
@@ -1222,7 +1391,7 @@ func (s *Server) SetTLS(certFile, keyFile string) {
 func (s *Server) LoadProxyConfig() {
 	cfg, _, err := config.LoadWithOptions(config.CLIParams{}, config.LoadOptions{})
 	if err == nil && cfg.Proxy.HTTP != "" {
-		s.ProxyHTTP = cfg.Proxy.HTTP
+		s.setProxyHTTP(cfg.Proxy.HTTP)
 		media.SetTMDBProxy(cfg.Proxy.HTTP)
 	}
 }
@@ -1235,21 +1404,35 @@ func (s *Server) LoadProxyConfig() {
 // handler indefinitely. The shared client below always carries one; returning
 // the default would silently drop that guarantee whenever no proxy is set.
 func (s *Server) httpClient() *http.Client {
-	if s.ProxyHTTP == "" {
+	proxy := s.proxyHTTP()
+	if proxy == "" {
 		return sharedHTTPClient
 	}
-	proxyURL, err := url.Parse(s.ProxyHTTP)
+	s.httpClientsMu.Lock()
+	defer s.httpClientsMu.Unlock()
+	if s.httpClients == nil {
+		s.httpClients = make(map[string]*http.Client)
+	}
+	if c, ok := s.httpClients[proxy]; ok {
+		return c
+	}
+	proxyURL, err := url.Parse(proxy)
 	if err != nil {
 		return sharedHTTPClient
 	}
-	return &http.Client{
-		Transport: &http.Transport{Proxy: http.ProxyURL(proxyURL)},
+	c := &http.Client{
+		Transport: netguard.GuardedTransport(&http.Transport{Proxy: http.ProxyURL(proxyURL)}),
 		Timeout:   60 * time.Second,
 	}
+	s.httpClients[proxy] = c
+	return c
 }
 
 // sharedHTTPClient is used when no proxy is configured.
-var sharedHTTPClient = &http.Client{Timeout: 60 * time.Second}
+var sharedHTTPClient = &http.Client{
+	Timeout:   60 * time.Second,
+	Transport: netguard.GuardedTransport(nil),
+}
 
 // LoadNotifyConfig reads notification webhook and Jackett settings from config.toml.
 func (s *Server) LoadNotifyConfig() {
@@ -1360,14 +1543,12 @@ func (s *Server) saveWebhookConfigs(hooks []notify.WebhookConfig) error {
 // LoadJackettConfig reads Jackett settings from web-settings.json.
 func (s *Server) LoadJackettConfig() {
 	ws := s.loadWebSettings()
-	s.JackettURL = ws.JackettURL
-	s.JackettAPIKey = ws.JackettAPIKey
-	s.JackettAdminPassword = ws.JackettAdminPassword
+	s.setJackettFields(ws.JackettURL, ws.JackettAPIKey, ws.JackettAdminPassword)
 }
 
 // saveProxyConfig persists the current proxy setting to config.toml.
 func (s *Server) saveProxyConfig() {
-	_ = config.SaveProxy(s.ProxyHTTP)
+	_ = config.SaveProxy(s.proxyHTTP())
 }
 
 func maskWebhook(url string) string {
@@ -1381,8 +1562,17 @@ func (s *Server) Start(ctx context.Context) error {
 	mux := http.NewServeMux()
 	s.registerRoutes(mux)
 
-	addr := fmt.Sprintf(":%d", s.Port)
-	srv = &http.Server{Addr: addr, Handler: mux}
+	bindHost := strings.TrimSpace(s.Domain)
+	addr := s.listenAddr()
+	srv = &http.Server{
+		Addr:              addr,
+		Handler:           securityHeaders(csrfGuard(mux)),
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       60 * time.Second,
+		WriteTimeout:      15 * time.Minute,
+		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    1 << 20,
+	}
 
 	// Load caches
 	globalDedup.Load()
@@ -1409,9 +1599,9 @@ func (s *Server) Start(ctx context.Context) error {
 
 	// Populate task count cache asynchronously (don't block startup)
 	go func() {
-		if s.Agent != nil {
-			if tasks, err := s.Agent.ListTasks(); err == nil {
-				s.taskCountCache = len(tasks)
+		if s.agent() != nil {
+			if tasks, err := s.agent().ListTasks(); err == nil {
+				s.setTaskCount(len(tasks))
 			}
 		}
 	}()
@@ -1431,7 +1621,11 @@ func (s *Server) Start(ctx context.Context) error {
 	if useTLS {
 		scheme = "https"
 	}
-	log.Printf("server started on %s://0.0.0.0:%d\n", scheme, s.Port)
+	displayHost := bindHost
+	if displayHost == "" {
+		displayHost = "0.0.0.0"
+	}
+	log.Printf("server started on %s://%s:%d\n", scheme, displayHost, s.Port)
 	// Announce the startup so notification channels subscribed to
 	// server.started learn the service is back (useful after a self-update).
 	notify.DispatchEvent(notify.ServerStartedEvent(s.Port), true)
@@ -1439,6 +1633,13 @@ func (s *Server) Start(ctx context.Context) error {
 		return srv.ListenAndServeTLS(s.CertFile, s.KeyFile)
 	}
 	return srv.ListenAndServe()
+}
+
+// listenAddr returns the address passed to the HTTP server. An empty Domain
+// keeps the historical "all interfaces" behaviour; anything else binds exactly
+// that host.
+func (s *Server) listenAddr() string {
+	return net.JoinHostPort(strings.TrimSpace(s.Domain), strconv.Itoa(s.Port))
 }
 
 // autoCheckUpdates polls for a newer release on a fixed cadence when the user
@@ -1536,7 +1737,7 @@ var (
 // hashes; two concurrent runs would both pass that check and submit the same
 // releases twice.
 func (s *Server) runSubscription(subKey, feedURL, cid, savepath, filter string) (int, error) {
-	if s.Agent == nil {
+	if s.agent() == nil {
 		err := errors.New("115 未登录")
 		s.recordSubscriptionFailure(subKey, err)
 		return 0, err
@@ -1560,9 +1761,10 @@ func (s *Server) runSubscription(subKey, feedURL, cid, savepath, filter string) 
 		feedURL = fmt.Sprintf("http://127.0.0.1:%d%s", s.Port, feedURL)
 	}
 	target := ensureKeywordParam(feedURL, filter)
+	target = s.withFeedToken(target)
 
 	before := globalDedup.SubCount(subKey)
-	names, err := s.Agent.ProcessRSSFeed(target, cid, savepath, subKey)
+	names, err := s.agent().ProcessRSSFeed(target, cid, savepath, subKey)
 	after := globalDedup.SubCount(subKey)
 
 	newItems := after - before
@@ -1768,8 +1970,10 @@ func (s *Server) Shutdown(ctx context.Context) error {
 			return err
 		}
 	}
-	if s.Agent != nil {
-		if err := s.Agent.StoreClose(); err != nil {
+	runtimeIssues.Flush()
+	indexerHealth.Flush()
+	if s.agent() != nil {
+		if err := s.agent().StoreClose(); err != nil {
 			log.Printf("failed to close database: %v\n", err)
 		}
 	}
@@ -1820,7 +2024,7 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/indexers/jackett/update", s.authCheck(s.handleJackettUpdate))
 	mux.HandleFunc("/indexers/jackett/uninstall", s.authCheck(s.handleJackettUninstall))
 	mux.HandleFunc("/search/subscribe", s.authCheck(s.handleSearchSubscribe))
-	mux.HandleFunc("/rss/search", s.handleRssSearch)
+	mux.HandleFunc("/rss/search", s.authOrFeedToken(s.handleRssSearch))
 	mux.HandleFunc("/subs/dirs", s.authCheck(s.handleSubsDirs))
 	mux.HandleFunc("/dedup/clear", s.authCheck(s.handleDedupClear))
 	mux.HandleFunc("/api/dedup/hashes", s.authCheck(s.handleDedupHashes))
@@ -1842,9 +2046,23 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 // ---------- aggregated RSS search endpoint ----------
 
 func (s *Server) handleRssSearch(w http.ResponseWriter, r *http.Request) {
+	// The subscription runner authenticates with the loopback feed token. Every
+	// other caller is subject to a bounded request rate so a single client
+	// cannot fan out unbounded Jackett searches.
+	if currentWebPassword() != "" &&
+		subtle.ConstantTimeCompare([]byte(r.URL.Query().Get("feed_token")), []byte(feedToken)) != 1 {
+		if !rssRequestLimiter.allow(clientIP(r)) {
+			http.Error(w, "rate limit exceeded", http.StatusTooManyRequests)
+			return
+		}
+	}
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	if q == "" {
 		http.Error(w, "missing q parameter", http.StatusBadRequest)
+		return
+	}
+	if len(q) > 256 {
+		http.Error(w, "q parameter too long", http.StatusBadRequest)
 		return
 	}
 	if !s.jackettConfigured() {
@@ -1862,6 +2080,10 @@ func (s *Server) handleRssSearch(w http.ResponseWriter, r *http.Request) {
 				indexers = append(indexers, id)
 			}
 		}
+	}
+	if len(indexers) > 50 {
+		http.Error(w, "too many indexers requested", http.StatusBadRequest)
+		return
 	}
 
 	sortBy := strings.TrimSpace(r.URL.Query().Get("sort"))
@@ -1956,7 +2178,7 @@ func (s *Server) handleRssSearch(w http.ResponseWriter, r *http.Request) {
 	rssLang := s.langFromAgent()
 	fmt.Fprintf(w, "<title>%s - %s</title>\n", xmlEscape(q), tr(rssLang, "rss_feed_title"))
 	fmt.Fprintf(w, "<description>%s</description>\n", xmlEscape(trf(rssLang, "rss_feed_desc", q)))
-	fmt.Fprintf(w, "<link>http://%s/search</link>\n", r.Host)
+	fmt.Fprintf(w, "<link>http://%s/search</link>\n", xmlEscape(r.Host))
 	fmt.Fprintf(w, "<language>%s</language>\n", rssLang)
 
 	for _, result := range se.Results {
@@ -2066,15 +2288,15 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 	}
 	data := s.pageData("", "")
 	data.Page = "home"
-	data.HasAgent = s.Agent != nil
-	data.HasPassword = webPassword != ""
+	data.HasAgent = s.agent() != nil
+	data.HasPassword = currentWebPassword() != ""
 	data.Issues = issueViews(data.Lang, s.loadWebSettings().Timezone)
 
 	// Dashboard stats: only compute cheap in-memory counters.
 	// Heavy API calls (ListTasks, readRssFeeds from disk) are skipped;
 	// the dashboard is informational, not real-time.
-	if s.Agent != nil {
-		data.DashStats.TotalTasks = s.taskCountCache // updated by handleAPITasks
+	if s.agent() != nil {
+		data.DashStats.TotalTasks = s.taskCount() // updated by handleAPITasks
 	}
 
 	feeds := s.readRssFeeds()
@@ -2110,8 +2332,8 @@ func (s *Server) handleTasks(w http.ResponseWriter, r *http.Request) {
 	}
 	data := s.pageData("", "")
 	data.Page = "tasks"
-	data.HasAgent = s.Agent != nil
-	data.TaskCount = s.taskCountCache
+	data.HasAgent = s.agent() != nil
+	data.TaskCount = s.taskCount()
 	if err := dashboardTemplate.Execute(w, data); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 	}
@@ -2122,7 +2344,7 @@ func (s *Server) handleAddTask(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	if s.Agent == nil {
+	if s.agent() == nil {
 		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprint(w, `{"status":"error","message":"not logged in"}`)
 		return
@@ -2133,7 +2355,7 @@ func (s *Server) handleAddTask(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]interface{}{"status": "error", "message": err.Error()})
 		return
 	}
-	err = s.Agent.AddMagnetTask(task.Tasks, task.Cid, task.SavePath)
+	err = s.agent().AddMagnetTask(task.Tasks, task.Cid, task.SavePath)
 	if err != nil {
 		log.Printf("[task] web submit failed: %v", err)
 		if isP115AuthError(err) {
@@ -2170,7 +2392,7 @@ func (s *Server) handleAddTask(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleRSSFeed(w http.ResponseWriter, r *http.Request) {
-	if s.Agent == nil {
+	if s.agent() == nil {
 		s.renderMsg(w, "", "err_not_logged_in")
 		return
 	}
@@ -2208,7 +2430,7 @@ func (s *Server) handleRSSFeed(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleClearTask(w http.ResponseWriter, r *http.Request) {
-	if s.Agent == nil {
+	if s.agent() == nil {
 		s.renderMsg(w, "", "err_not_logged_in")
 		return
 	}
@@ -2225,7 +2447,7 @@ func (s *Server) handleClearTask(w http.ResponseWriter, r *http.Request) {
 		s.renderMsg(w, "", "err_clear_type")
 		return
 	}
-	if err := s.Agent.OfflineClear(typeNum - 1); err != nil {
+	if err := s.agent().OfflineClear(typeNum - 1); err != nil {
 		log.Printf("[task] clear type=%d failed: %v", typeNum, err)
 		s.renderResult(w, "", err.Error())
 		return
@@ -2250,7 +2472,7 @@ type fsBreadcrumb struct {
 }
 
 func (s *Server) handleFileSystem(w http.ResponseWriter, r *http.Request) {
-	if s.Agent == nil {
+	if s.agent() == nil {
 		http.Redirect(w, r, "/settings?err=not_logged_in", http.StatusSeeOther)
 		return
 	}
@@ -2269,7 +2491,7 @@ func (s *Server) handleFileSystem(w http.ResponseWriter, r *http.Request) {
 		s.fsCacheMu.Unlock()
 	} else {
 		s.fsCacheMu.Unlock()
-		entries, err = s.Agent.ListDir(dirID)
+		entries, err = s.agent().ListDir(dirID)
 		if err == nil {
 			s.fsCacheMu.Lock()
 			s.fsCache[cacheKey] = fsCacheEntry{entries: entries, expires: time.Now().Add(30 * time.Second)}
@@ -2335,7 +2557,7 @@ func (s *Server) getEntryCached(entryID string) (p115pkg.DirEntry, error) {
 	}
 	s.entryCacheMu.Unlock()
 
-	e, err := s.Agent.GetEntry(entryID)
+	e, err := s.agent().GetEntry(entryID)
 	if err != nil {
 		return p115pkg.DirEntry{}, err
 	}
@@ -2352,11 +2574,11 @@ func (s *Server) getEntryCached(entryID string) (p115pkg.DirEntry, error) {
 
 func (s *Server) writeFSResult(w http.ResponseWriter, status, msg string) {
 	w.Header().Set("Content-Type", "application/json")
-	if msg == "" {
-		fmt.Fprintf(w, `{"status":"%s"}`, status)
-	} else {
-		fmt.Fprintf(w, `{"status":"%s","message":"%s"}`, status, msg)
+	resp := map[string]string{"status": status}
+	if msg != "" {
+		resp["message"] = msg
 	}
+	_ = json.NewEncoder(w).Encode(resp)
 }
 
 func (s *Server) handleFSMkdir(w http.ResponseWriter, r *http.Request) {
@@ -2370,7 +2592,7 @@ func (s *Server) handleFSMkdir(w http.ResponseWriter, r *http.Request) {
 		s.writeFSResult(w, "error", "Folder name is required")
 		return
 	}
-	_, err := s.Agent.Mkdir(parentID, name)
+	_, err := s.agent().Mkdir(parentID, name)
 	if err != nil {
 		s.writeFSResult(w, "error", err.Error())
 		return
@@ -2391,7 +2613,7 @@ func (s *Server) handleFSRename(w http.ResponseWriter, r *http.Request) {
 		s.writeFSResult(w, "error", "ID and name are required")
 		return
 	}
-	if err := s.Agent.RenameEntry(entryID, newName); err != nil {
+	if err := s.agent().RenameEntry(entryID, newName); err != nil {
 		s.writeFSResult(w, "error", err.Error())
 		return
 	}
@@ -2410,7 +2632,7 @@ func (s *Server) handleFSDelete(w http.ResponseWriter, r *http.Request) {
 		s.writeFSResult(w, "error", "ID is required")
 		return
 	}
-	if err := s.Agent.DeleteEntry(entryID); err != nil {
+	if err := s.agent().DeleteEntry(entryID); err != nil {
 		s.writeFSResult(w, "error", err.Error())
 		return
 	}
@@ -2430,7 +2652,7 @@ func (s *Server) handleFSMove(w http.ResponseWriter, r *http.Request) {
 		s.writeFSResult(w, "error", "ID and target_dir are required")
 		return
 	}
-	if err := s.Agent.MoveEntry(targetDirID, entryID); err != nil {
+	if err := s.agent().MoveEntry(targetDirID, entryID); err != nil {
 		s.writeFSResult(w, "error", err.Error())
 		return
 	}
@@ -2450,7 +2672,7 @@ func (s *Server) handleFSCopy(w http.ResponseWriter, r *http.Request) {
 		s.writeFSResult(w, "error", "ID and target_dir are required")
 		return
 	}
-	if err := s.Agent.Copy(targetDirID, entryID); err != nil {
+	if err := s.agent().Copy(targetDirID, entryID); err != nil {
 		s.writeFSResult(w, "error", err.Error())
 		return
 	}
@@ -2476,12 +2698,26 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 			_, ok := r.Form[name]
 			return ok
 		}
+		// Reject too-short new passwords before any setting is mutated, so a
+		// validation failure cannot leave a half-applied configuration.
+		if has("web_password") && r.FormValue("web_password_clear") != "1" {
+			if pw := sanitizePassword(r.FormValue("web_password")); pw != "" && len([]rune(pw)) < 10 {
+				http.Error(w, "new password must be at least 10 characters", http.StatusBadRequest)
+				return
+			}
+		}
 		var changes []string
 
 		// Proxy
 		if has("proxy_http") {
-			if v := strings.TrimSpace(r.FormValue("proxy_http")); v != s.ProxyHTTP {
-				s.ProxyHTTP = v
+			if v := strings.TrimSpace(r.FormValue("proxy_http")); v != s.proxyHTTP() {
+				if v != "" {
+					if err := netguard.ValidateHTTPURL(v); err != nil {
+						http.Error(w, "invalid proxy URL: "+err.Error(), http.StatusBadRequest)
+						return
+					}
+				}
+				s.setProxyHTTP(v)
 				changes = append(changes, fmt.Sprintf("proxy=%s", v))
 			}
 		}
@@ -2518,12 +2754,28 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		// page submitted a form that no longer carried the field — the panel came
 		// back with authentication disabled.
 		if has("web_password") {
-			if pw := sanitizePassword(r.FormValue("web_password")); pw != ws.WebPassword {
-				webPassword = pw
-				ws.WebPassword = pw
-				if pw == "" {
+			pw := sanitizePassword(r.FormValue("web_password"))
+			clearRequested := r.FormValue("web_password_clear") == "1"
+			switch {
+			case clearRequested:
+				// Disabling authentication is a separate, explicit choice: the
+				// password field is never pre-filled, so an empty field alone
+				// means "keep the current password".
+				if ws.WebPassword != "" || currentWebPassword() != "" {
+					setWebPasswordValue("")
+					ws.WebPassword = ""
+					revokeAllSessions()
 					changes = append(changes, "web_password=cleared")
+				}
+			case pw != "" && !verifyPassword(ws.WebPassword, pw) && !verifyPassword(currentWebPassword(), pw):
+				hash, err := hashPassword(pw)
+				if err != nil {
+					log.Printf("[settings] failed to hash password: %v", err)
 				} else {
+					setWebPasswordValue(hash)
+					ws.WebPassword = hash
+					// Existing sessions were authorised by the old password.
+					revokeAllSessions()
 					changes = append(changes, "web_password=***")
 				}
 			}
@@ -2570,22 +2822,28 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		if has("jackett_url") {
 			if v := strings.TrimSpace(r.FormValue("jackett_url")); v != ws.JackettURL {
+				if v != "" {
+					if err := netguard.ValidateHTTPURL(v); err != nil {
+						http.Error(w, "invalid Jackett URL: "+err.Error(), http.StatusBadRequest)
+						return
+					}
+				}
 				ws.JackettURL = v
-				s.JackettURL = v
+				s.setJackettFields(v, s.jackettAPIKey(), s.jackettAdminPassword())
 				changes = append(changes, fmt.Sprintf("jackett_url=%s", maskWebhook(v)))
 			}
 		}
 		if has("jackett_apikey") {
 			if v := strings.TrimSpace(r.FormValue("jackett_apikey")); v != ws.JackettAPIKey {
 				ws.JackettAPIKey = v
-				s.JackettAPIKey = v
+				s.setJackettFields(s.jackettURL(), v, s.jackettAdminPassword())
 				changes = append(changes, "jackett_apikey=***")
 			}
 		}
 		if has("jackett_admin_password") {
 			if v := strings.TrimSpace(r.FormValue("jackett_admin_password")); v != ws.JackettAdminPassword {
 				ws.JackettAdminPassword = v
-				s.JackettAdminPassword = v
+				s.setJackettFields(s.jackettURL(), s.jackettAPIKey(), v)
 				changes = append(changes, "jackett_admin_password=***")
 			}
 		}
@@ -2611,7 +2869,7 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 			if v := strings.TrimSpace(r.FormValue("tmdb_apikey")); v != ws.TMDBAPIKey {
 				ws.TMDBAPIKey = v
 				media.InitTMDB(v)
-				media.SetTMDBProxy(s.ProxyHTTP)
+				media.SetTMDBProxy(s.proxyHTTP())
 				changes = append(changes, "tmdb_apikey=***")
 			}
 		}
@@ -2638,15 +2896,15 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		notify.SetLogEnabled(ws.NotifyLog)
 
 		// Also save to agent if logged in
-		if s.Agent != nil {
+		if s.agent() != nil {
 			st := p115pkg.AppSettings{
-				Lang:         ws.Lang,
-				ChunkDelay:   ws.ChunkDelay,
-				ChunkSize:    ws.ChunkSize,
+				Lang:          ws.Lang,
+				ChunkDelay:    ws.ChunkDelay,
+				ChunkSize:     ws.ChunkSize,
 				CooldownMinMs: ws.CooldownMin,
 				CooldownMaxMs: ws.CooldownMax,
 			}
-			_ = s.Agent.UpdateSettings(st)
+			_ = s.agent().UpdateSettings(st)
 		}
 
 		lang := ws.Lang
@@ -2655,7 +2913,7 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		data := s.pageData(tr(lang, "settings_saved"), "")
 		data.Page = "settings"
-		data.ProxyHTTP = s.ProxyHTTP
+		data.ProxyHTTP = s.proxyHTTP()
 		data.WeworkWebhook = s.WeworkWH
 		data.NotifyLog = ws.NotifyLog
 		data.Timezone = ws.Timezone
@@ -2667,13 +2925,10 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		data.FilterSearchTitle = ws.filterSearchTitle()
 		data.TMDBAPIKey = ws.TMDBAPIKey
 		data.JackettInstalled = s.jackettInstalled()
-		if s.Agent != nil {
-			data.Settings = s.Agent.GetSettings()
+		if s.agent() != nil {
+			data.Settings = s.agent().GetSettings()
 		}
 		data.Settings.Lang = ws.Lang
-		if ws.WebPassword != "" {
-			data.Settings.WebPassword = ws.WebPassword
-		}
 		data.Settings.SubsInterval = ws.SubsInterval
 		data.Settings.ChunkSize = ws.ChunkSize
 		data.Settings.ChunkDelay = ws.ChunkDelay
@@ -2698,7 +2953,7 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	data := s.pageData("", errMsg)
 	data.Page = "settings"
-	data.ProxyHTTP = s.ProxyHTTP
+	data.ProxyHTTP = s.proxyHTTP()
 	data.WeworkWebhook = s.WeworkWH
 	data.NotifyLog = ws.NotifyLog
 	data.Timezone = ws.Timezone
@@ -2710,8 +2965,8 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	data.FilterSearchTitle = ws.filterSearchTitle()
 	data.TMDBAPIKey = ws.TMDBAPIKey
 	data.JackettInstalled = s.jackettInstalled()
-	if s.Agent != nil {
-		data.Settings = s.Agent.GetSettings()
+	if s.agent() != nil {
+		data.Settings = s.agent().GetSettings()
 	}
 	// Override with persisted web settings (only non-zero = user has set them)
 	if ws.Lang != "" {
@@ -2732,9 +2987,6 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	data.Settings.SubsInterval = ws.SubsInterval
 	if ws.SubsInterval > 0 {
 		data.Settings.SubsInterval = ws.SubsInterval
-	}
-	if ws.WebPassword != "" {
-		data.Settings.WebPassword = ws.WebPassword
 	}
 	data.PageSize = ws.PageSize
 	if data.PageSize <= 0 {
@@ -2891,11 +3143,11 @@ func (s *Server) handleAPITasks(w http.ResponseWriter, r *http.Request) {
 		Count int       `json:"count"`
 		Tasks []apiTask `json:"tasks"`
 	}{}
-	if s.Agent != nil {
-		tasks, err := s.Agent.ListTasks()
+	if s.agent() != nil {
+		tasks, err := s.agent().ListTasks()
 		if err == nil {
 			resp.Count = len(tasks)
-			s.taskCountCache = len(tasks) // keep dashboard in sync
+			s.setTaskCount(len(tasks)) // keep dashboard in sync
 			for _, t := range tasks {
 				row := apiTask{
 					InfoHash: t.InfoHash,
@@ -2950,11 +3202,12 @@ func (s *Server) handleTMDBSearch(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]interface{}{"error": "missing query"})
 		return
 	}
-	if media.DefaultTMDB == nil {
+	tmdbClient := media.GetTMDB()
+	if tmdbClient == nil {
 		writeTMDBKeyNeeded(w)
 		return
 	}
-	movies, tvShows, err := media.DefaultTMDB.SearchAll(q)
+	movies, tvShows, err := tmdbClient.SearchAll(q)
 	if err != nil {
 		writeTMDBError(w, err)
 		return
@@ -2990,7 +3243,8 @@ func (s *Server) handleTMDBSearch(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleTMDBTrending(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	if media.DefaultTMDB == nil {
+	tmdbClient := media.GetTMDB()
+	if tmdbClient == nil {
 		writeTMDBKeyNeeded(w)
 		return
 	}
@@ -3049,11 +3303,12 @@ func (s *Server) handleTMDBTrending(w http.ResponseWriter, r *http.Request) {
 		needTV := genreID == 0 || genreValidForMedia("tv", genreID)
 		var wg sync.WaitGroup
 		var movieErr, tvErr error
+		tmdbClient := media.GetTMDB()
 		if needMovie {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				movies, movieErr = media.DefaultTMDB.Discover(media.DiscoverQuery{
+				movies, movieErr = tmdbClient.Discover(media.DiscoverQuery{
 					MediaType: "movie", GenreID: genreID, Sort: sort, Year: year, Language: lang, Page: page,
 				})
 			}()
@@ -3062,7 +3317,7 @@ func (s *Server) handleTMDBTrending(w http.ResponseWriter, r *http.Request) {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				tvShows, tvErr = media.DefaultTMDB.Discover(media.DiscoverQuery{
+				tvShows, tvErr = tmdbClient.Discover(media.DiscoverQuery{
 					MediaType: "tv", GenreID: genreID, Sort: sort, Year: year, Language: lang, Page: page,
 				})
 			}()
@@ -3077,7 +3332,7 @@ func (s *Server) handleTMDBTrending(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	} else {
-		if movies, tvShows, err = media.DefaultTMDB.TrendingPage(page); err != nil {
+		if movies, tvShows, err = tmdbClient.TrendingPage(page); err != nil {
 			writeTMDBError(w, err)
 			return
 		}
@@ -3143,7 +3398,8 @@ func (s *Server) handleTMDBLanguages(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleTMDBDetail(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	if media.DefaultTMDB == nil {
+	tmdbClient := media.GetTMDB()
+	if tmdbClient == nil {
 		writeTMDBKeyNeeded(w)
 		return
 	}
@@ -3158,7 +3414,7 @@ func (s *Server) handleTMDBDetail(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]interface{}{"error": "invalid id"})
 		return
 	}
-	detail, err := media.DefaultTMDB.GetDetail(tmdbID, mediaType)
+	detail, err := tmdbClient.GetDetail(tmdbID, mediaType)
 	if err != nil {
 		writeTMDBError(w, err)
 		return
@@ -3259,8 +3515,12 @@ func collectSearchFacets(results []indexer.SearchResult) (tags, groups []string)
 			}
 		}
 	}
-	if tags == nil { tags = []string{} }
-	if groups == nil { groups = []string{} }
+	if tags == nil {
+		tags = []string{}
+	}
+	if groups == nil {
+		groups = []string{}
+	}
 	return tags, groups
 }
 
@@ -3292,40 +3552,65 @@ func buildAllGroupsJSON(results []indexer.SearchResult) template.JS {
 // isValidGroup checks if a first-bracket tag looks like a fansub group name
 func isValidGroup(g string) bool {
 	g = strings.TrimSpace(g)
-	if g == "" || len(g) > 40 { return false }
+	if g == "" || len(g) > 40 {
+		return false
+	}
 	// Reject noise: episode ranges, labels, anime titles
 	noise := []string{
 		"合集", "全集", "总集", "新番", "特别篇", "前篇", "后篇", "番外",
 		"剧场版", "第", "OVA", "OAD",
 	}
 	for _, n := range noise {
-		if strings.Contains(g, n) { return false }
+		if strings.Contains(g, n) {
+			return false
+		}
 	}
 	// Reject if starts with digit (episode range like "01-24TV全集")
-	if len(g) > 0 && g[0] >= '0' && g[0] <= '9' { return false }
+	if len(g) > 0 && g[0] >= '0' && g[0] <= '9' {
+		return false
+	}
 	// Accept if: has CJK, or "&", or "-Raws" suffix, or known Latin group
 	hasCJK := false
 	for _, r := range g {
-		if r >= 0x4E00 && r <= 0x9FFF { hasCJK = true; break }
-		if r >= 0x3040 && r <= 0x30FF { hasCJK = true; break }
+		if r >= 0x4E00 && r <= 0x9FFF {
+			hasCJK = true
+			break
+		}
+		if r >= 0x3040 && r <= 0x30FF {
+			hasCJK = true
+			break
+		}
 	}
-	if hasCJK { return true }
-	if strings.Contains(g, "&") { return true }
-	if strings.HasSuffix(strings.ToLower(g), "-raws") { return true }
+	if hasCJK {
+		return true
+	}
+	if strings.Contains(g, "&") {
+		return true
+	}
+	if strings.HasSuffix(strings.ToLower(g), "-raws") {
+		return true
+	}
 	// Known Latin group patterns
 	known := []string{"DBD", "VCB", "ANK", "Moozzi2", "ReinForce", "Beatrice",
 		"Snow", "LowPower", "U3-Project", "AI-Raws", "NC-Raws", "Lilith",
 		"GJ.Y", "c.c", "MCE", "7³", "ANi", "Porter"}
 	for _, k := range known {
-		if strings.HasPrefix(g, k) { return true }
+		if strings.HasPrefix(g, k) {
+			return true
+		}
 	}
 	// Short ASCII name (2-10 chars, starts with uppercase) = likely a group
 	if len(g) >= 2 && len(g) <= 10 && g[0] >= 'A' && g[0] <= 'Z' {
 		allASCII := true
 		for _, r := range g {
-			if r > 127 { allASCII = false; break }
+			if r > 127 {
+				allASCII = false
+				break
+			}
 		}
-		if allASCII { return true }
+		if allASCII {
+			return true
+		}
 	}
 	return false
 }
@@ -3607,7 +3892,7 @@ func (s *Server) handleWebhooks(w http.ResponseWriter, r *http.Request) {
 		lang := requestLang(r)
 		json.NewEncoder(w).Encode(map[string]interface{}{
 			"ok":       true,
-			"webhooks": hooks,
+			"webhooks": redactWebhookConfigs(hooks),
 			"events":   eventTypeList(lang),
 		})
 		return
@@ -3664,7 +3949,7 @@ func (s *Server) handleWebhooks(w http.ResponseWriter, r *http.Request) {
 		}
 		log.Printf("[notify] webhook %s: id=%s events=%v enabled=%v",
 			action, cfg.ID, cfg.Events, cfg.Enabled)
-		json.NewEncoder(w).Encode(map[string]interface{}{"ok": true, "msg": "已保存", "webhooks": hooks})
+		json.NewEncoder(w).Encode(map[string]interface{}{"ok": true, "msg": "已保存", "webhooks": redactWebhookConfigs(hooks)})
 
 	case "delete":
 		id := strings.TrimSpace(r.FormValue("id"))
@@ -3683,7 +3968,7 @@ func (s *Server) handleWebhooks(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		log.Printf("[notify] webhook deleted: id=%s", id)
-		json.NewEncoder(w).Encode(map[string]interface{}{"ok": true, "msg": "已删除", "webhooks": kept})
+		json.NewEncoder(w).Encode(map[string]interface{}{"ok": true, "msg": "已删除", "webhooks": redactWebhookConfigs(kept)})
 
 	case "toggle":
 		id := strings.TrimSpace(r.FormValue("id"))
@@ -3704,7 +3989,7 @@ func (s *Server) handleWebhooks(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, false, "保存失败: "+err.Error())
 			return
 		}
-		json.NewEncoder(w).Encode(map[string]interface{}{"ok": true, "msg": "已更新", "webhooks": hooks})
+		json.NewEncoder(w).Encode(map[string]interface{}{"ok": true, "msg": "已更新", "webhooks": redactWebhookConfigs(hooks)})
 
 	case "test":
 		// A saved channel is tested exactly as stored — including its kind, which
@@ -3772,8 +4057,10 @@ func (s *Server) handleWebhooks(w http.ResponseWriter, r *http.Request) {
 // webhookConfigFromForm reads a webhook configuration from submitted form data.
 func webhookConfigFromForm(r *http.Request) (notify.WebhookConfig, error) {
 	rawURL := strings.TrimSpace(r.FormValue("url"))
-	if rawURL != "" && !strings.HasPrefix(rawURL, "http://") && !strings.HasPrefix(rawURL, "https://") {
-		return notify.WebhookConfig{}, fmt.Errorf("Webhook URL 必须以 http:// 或 https:// 开头")
+	if rawURL != "" {
+		if err := netguard.ValidateHTTPURL(rawURL); err != nil {
+			return notify.WebhookConfig{}, fmt.Errorf("invalid webhook URL: %w", err)
+		}
 	}
 	cfg := notify.WebhookConfig{
 		ID:      strings.TrimSpace(r.FormValue("id")),
@@ -3785,6 +4072,17 @@ func webhookConfigFromForm(r *http.Request) (notify.WebhookConfig, error) {
 		Enabled: r.FormValue("enabled") == "1",
 	}
 	return cfg, nil
+}
+
+// redactWebhookConfigs removes stored signing secrets from API responses; the
+// edit form leaves the secret blank to keep the existing value.
+func redactWebhookConfigs(hooks []notify.WebhookConfig) []notify.WebhookConfig {
+	out := make([]notify.WebhookConfig, len(hooks))
+	for i, h := range hooks {
+		h.Secret = ""
+		out[i] = h
+	}
+	return out
 }
 
 // eventTypeList renders the subscribable event types for the settings page.
@@ -3843,10 +4141,10 @@ func (s *Server) handleAPILang(w http.ResponseWriter, r *http.Request) {
 	ws.Lang = lang
 	s.saveWebSettings(ws)
 	// Also update agent settings
-	if s.Agent != nil {
-		st := s.Agent.GetSettings()
+	if s.agent() != nil {
+		st := s.agent().GetSettings()
 		st.Lang = lang
-		s.Agent.UpdateSettings(st)
+		s.agent().UpdateSettings(st)
 	}
 	// Set cookie for login page language consistency
 	http.SetCookie(w, &http.Cookie{Name: "r2c_lang", Value: lang, Path: "/", MaxAge: 365 * 24 * 3600})
@@ -3891,9 +4189,9 @@ func (s *Server) handleQRLogin(w http.ResponseWriter, r *http.Request) {
 	data := s.pageData("", "")
 	data.Page = "settings"
 	data.ShowQR = true
-	if s.Agent != nil {
-		data.Settings = s.Agent.GetSettings()
-		data.ProxyHTTP = s.ProxyHTTP
+	if s.agent() != nil {
+		data.Settings = s.agent().GetSettings()
+		data.ProxyHTTP = s.proxyHTTP()
 	}
 	dashboardTemplate.Execute(w, data)
 }
@@ -3931,6 +4229,10 @@ func (s *Server) handleTestJackett(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, false, tr(s.langFromAgent(), "jk_test_empty"))
 		return
 	}
+	if err := netguard.ValidateHTTPURL(url); err != nil {
+		writeJSON(w, false, err.Error())
+		return
+	}
 	if err := jackett.Test(jackett.Config{URL: url, APIKey: apikey}); err != nil {
 		writeJSON(w, false, err.Error())
 		return
@@ -3940,11 +4242,11 @@ func (s *Server) handleTestJackett(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleTest115(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	if s.Agent == nil {
+	if s.agent() == nil {
 		fmt.Fprint(w, `{"ok":false,"msg":"`+tr(s.langFromAgent(), "err_not_logged_in")+`"}`)
 		return
 	}
-	if err := s.Agent.TestConnection(); err != nil {
+	if err := s.agent().TestConnection(); err != nil {
 		if isP115AuthError(err) {
 			runtimeIssues.Raise("auth:115", IssueError, "auth", "", err.Error())
 		}
@@ -4016,7 +4318,7 @@ func (s *Server) handleCheckUpdate(w http.ResponseWriter, r *http.Request) {
 		TagName string `json:"tag_name"`
 		HTMLURL string `json:"html_url"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&release); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&release); err != nil {
 		json.NewEncoder(w).Encode(info)
 		return
 	}
@@ -4049,15 +4351,20 @@ func (s *Server) handleDoUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		json.NewEncoder(w).Encode(map[string]interface{}{"ok": false, "msg": tr(lang, "update_fetch_failed") + fmt.Sprintf(": HTTP %d", resp.StatusCode)})
+		return
+	}
 
 	var release struct {
 		TagName string `json:"tag_name"`
 		Assets  []struct {
-			Name string `json:"name"`
-			URL  string `json:"browser_download_url"`
+			Name   string `json:"name"`
+			URL    string `json:"browser_download_url"`
+			Digest string `json:"digest"`
 		} `json:"assets"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&release); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&release); err != nil {
 		json.NewEncoder(w).Encode(map[string]interface{}{"ok": false, "msg": tr(lang, "update_parse_failed")})
 		return
 	}
@@ -4067,17 +4374,43 @@ func (s *Server) handleDoUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Find the Linux asset for this architecture (tar.gz).
-	pattern := fmt.Sprintf("linux-%s", goarch)
-	var downloadURL string
+	// Find the exact Linux asset for this architecture. Substring matching used
+	// to be enough to pick a file, but integrity checks need the exact name.
+	assetName := fmt.Sprintf("pan-fetcher-%s-linux-%s.tar.gz", release.TagName, goarch)
+	var downloadURL, expectedSHA string
+	var checksumsURL string
 	for _, a := range release.Assets {
-		if strings.Contains(a.Name, pattern) && !strings.Contains(a.Name, "checksum") {
+		if a.Name == assetName {
 			downloadURL = a.URL
-			break
+			if d, ok := normalizeSHA256(a.Digest); ok {
+				expectedSHA = d
+			}
+		}
+		if a.Name == "checksums.txt" || a.Name == "checksums-"+goarch+".txt" {
+			checksumsURL = a.URL
 		}
 	}
 	if downloadURL == "" {
 		json.NewEncoder(w).Encode(map[string]interface{}{"ok": false, "msg": trf(lang, "update_no_asset", "linux/"+goarch)})
+		return
+	}
+	// Prefer the signed-in-transport digest GitHub computed for the asset; fall
+	// back to checksums.txt published with the release.
+	if expectedSHA == "" && checksumsURL != "" {
+		sumResp, err := s.httpClient().Get(checksumsURL)
+		if err == nil {
+			if sumResp.StatusCode == http.StatusOK {
+				if data, rerr := io.ReadAll(io.LimitReader(sumResp.Body, maxChecksumFileBytes+1)); rerr == nil && len(data) <= maxChecksumFileBytes {
+					if sum, perr := parseChecksumFor(string(data), assetName); perr == nil {
+						expectedSHA = sum
+					}
+				}
+			}
+			sumResp.Body.Close()
+		}
+	}
+	if expectedSHA == "" {
+		json.NewEncoder(w).Encode(map[string]interface{}{"ok": false, "msg": "release asset has no SHA-256 digest; refusing to install an unverifiable binary"})
 		return
 	}
 
@@ -4088,9 +4421,27 @@ func (s *Server) handleDoUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer dlResp.Body.Close()
+	if dlResp.StatusCode != http.StatusOK {
+		json.NewEncoder(w).Encode(map[string]interface{}{"ok": false, "msg": tr(lang, "update_download_failed") + fmt.Sprintf(": HTTP %d", dlResp.StatusCode)})
+		return
+	}
+	archive, err := io.ReadAll(io.LimitReader(dlResp.Body, maxUpdateArchiveBytes+1))
+	if err != nil {
+		json.NewEncoder(w).Encode(map[string]interface{}{"ok": false, "msg": tr(lang, "update_download_failed") + ": " + err.Error()})
+		return
+	}
+	if len(archive) > maxUpdateArchiveBytes {
+		json.NewEncoder(w).Encode(map[string]interface{}{"ok": false, "msg": fmt.Sprintf("update archive exceeds %d MB", maxUpdateArchiveBytes>>20)})
+		return
+	}
+	sum := sha256.Sum256(archive)
+	if got := hex.EncodeToString(sum[:]); got != expectedSHA {
+		json.NewEncoder(w).Encode(map[string]interface{}{"ok": false, "msg": "update archive SHA-256 mismatch; refusing to install"})
+		return
+	}
 
 	// Extract the binary from the tar.gz archive.
-	binaryData, err := extractFromTarGz(dlResp.Body, binaryName)
+	binaryData, err := extractFromTarGz(bytes.NewReader(archive), binaryName)
 	if err != nil {
 		json.NewEncoder(w).Encode(map[string]interface{}{"ok": false, "msg": tr(lang, "update_download_failed") + ": " + err.Error()})
 		return
@@ -4140,7 +4491,8 @@ func extractFromTarGz(r io.Reader, name string) ([]byte, error) {
 		return nil, fmt.Errorf("gzip: %w", err)
 	}
 	defer gz.Close()
-	tr := tar.NewReader(gz)
+	// Bound decompressed bytes so a gzip/tar bomb cannot exhaust memory.
+	tr := tar.NewReader(io.LimitReader(gz, maxUpdateBinaryBytes+64<<20))
 	for {
 		hdr, err := tr.Next()
 		if err == io.EOF {
@@ -4150,7 +4502,17 @@ func extractFromTarGz(r io.Reader, name string) ([]byte, error) {
 			return nil, fmt.Errorf("tar: %w", err)
 		}
 		if hdr.Name == name || filepath.Base(hdr.Name) == name {
-			return io.ReadAll(tr)
+			if !hdr.FileInfo().Mode().IsRegular() {
+				return nil, fmt.Errorf("archive entry %q is not a regular file", hdr.Name)
+			}
+			data, err := io.ReadAll(io.LimitReader(tr, maxUpdateBinaryBytes+1))
+			if err != nil {
+				return nil, err
+			}
+			if len(data) > maxUpdateBinaryBytes {
+				return nil, fmt.Errorf("binary %q exceeds %d MB", name, maxUpdateBinaryBytes>>20)
+			}
+			return data, nil
 		}
 	}
 	return nil, fmt.Errorf("binary %q not found in archive", name)
@@ -4305,7 +4667,9 @@ func (s *Server) handleDiscover(w http.ResponseWriter, r *http.Request) {
 	data.Page = "discover"
 	ws := s.loadWebSettings()
 	data.PageSize = ws.PageSize
-	if data.PageSize <= 0 { data.PageSize = 50 }
+	if data.PageSize <= 0 {
+		data.PageSize = 50
+	}
 	data.TMDBMissing = strings.TrimSpace(ws.TMDBAPIKey) == ""
 	dashboardTemplate.Execute(w, data)
 }
@@ -4561,9 +4925,9 @@ func (s *Server) handleIndexers(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Use cached Jackett data; trigger background refresh for next request.
-	data.JackettURL = s.JackettURL
-	data.JackettAPIKey = s.JackettAPIKey
-	data.JackettAdminPassword = s.JackettAdminPassword
+	data.JackettURL = s.jackettURL()
+	data.JackettAPIKey = s.jackettAPIKey()
+	data.JackettAdminPassword = s.jackettAdminPassword()
 	data.JackettInstalled = s.jackettInstalled()
 	s.jackettCacheMu.Lock()
 	data.JackettLibrary = append([]jackett.IndexerInfo(nil), s.jackettCache...)
@@ -4630,7 +4994,7 @@ func (s *Server) handleJKTestIndexer(w http.ResponseWriter, r *http.Request, id 
 
 func (s *Server) handleJackettList(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	if s.JackettURL == "" || s.JackettAPIKey == "" {
+	if s.jackettURL() == "" || s.jackettAPIKey() == "" {
 		fmt.Fprint(w, `{"ok":false,"msg":"not configured"}`)
 		return
 	}
@@ -4657,7 +5021,7 @@ func (s *Server) handleJackettList(w http.ResponseWriter, r *http.Request) {
 // handleJackettAll returns ALL Jackett indexers (including unconfigured).
 func (s *Server) handleJackettAll(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	if s.JackettURL == "" || s.JackettAPIKey == "" {
+	if s.jackettURL() == "" || s.jackettAPIKey() == "" {
 		fmt.Fprint(w, `{"ok":false,"msg":"not configured"}`)
 		return
 	}
@@ -4725,7 +5089,7 @@ func (s *Server) scheduleJackettRefresh() {
 // refreshJackettCache fetches the latest indexer list from Jackett,
 // updates the cache, and prunes stale entries from the active set.
 func (s *Server) refreshJackettCache() []jackett.IndexerInfo {
-	if s.JackettURL == "" || s.JackettAPIKey == "" {
+	if s.jackettURL() == "" || s.jackettAPIKey() == "" {
 		return nil
 	}
 
@@ -4833,9 +5197,9 @@ func (s *Server) handleJackettInstall(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Adopt the freshly installed instance's settings automatically.
-	url := s.JackettURL
-	apiKey := s.JackettAPIKey
-	adminPassword := s.JackettAdminPassword
+	url := s.jackettURL()
+	apiKey := s.jackettAPIKey()
+	adminPassword := s.jackettAdminPassword()
 	if d := jackett.Discover(); d.Found {
 		if d.URL != "" {
 			url = d.URL
@@ -4882,14 +5246,14 @@ func (s *Server) handleJackettInstall(w http.ResponseWriter, r *http.Request) {
 
 	log.Printf("[jackett] install complete: %s (started=%v)", res.Dir, res.Started)
 	json.NewEncoder(w).Encode(map[string]interface{}{
-		"ok":         true,
-		"msg":        "Jackett 安装完成",
-		"url":        url,
-		"apikey":     apiKey,
-		"started":    res.Started,
-		"version":    res.Version,
-		"dir":        res.Dir,
-		"log":        res.Log,
+		"ok":      true,
+		"msg":     "Jackett 安装完成",
+		"url":     url,
+		"apikey":  apiKey,
+		"started": res.Started,
+		"version": res.Version,
+		"dir":     res.Dir,
+		"log":     res.Log,
 	})
 }
 
@@ -5017,11 +5381,11 @@ func (s *Server) handleJackettInstallDeps(w http.ResponseWriter, r *http.Request
 	if err != nil {
 		log.Printf("[jackett] dependency install failed: %v", err)
 		json.NewEncoder(w).Encode(map[string]interface{}{
-			"ok":    false,
-			"msg":   err.Error(),
-			"log":   steps,
-			"env":   rep,
-			"hint":  jackett.InstallHint(rep),
+			"ok":   false,
+			"msg":  err.Error(),
+			"log":  steps,
+			"env":  rep,
+			"hint": jackett.InstallHint(rep),
 		})
 		return
 	}
@@ -5032,11 +5396,11 @@ func (s *Server) handleJackettInstallDeps(w http.ResponseWriter, r *http.Request
 	after := jackett.DetectEnv(s.jackettInstallDir())
 	log.Printf("[jackett] dependencies installed: ICU=%v usable=%v", after.HasICU, after.Supported())
 	json.NewEncoder(w).Encode(map[string]interface{}{
-		"ok":      after.Supported(),
-		"msg":     dependencyResultMessage(after),
-		"log":     steps,
-		"env":     after,
-		"usable":  after.Supported(),
+		"ok":     after.Supported(),
+		"msg":    dependencyResultMessage(after),
+		"log":    steps,
+		"env":    after,
+		"usable": after.Supported(),
 	})
 }
 
@@ -5062,8 +5426,8 @@ func (s *Server) handleJackettCheckUpdate(w http.ResponseWriter, r *http.Request
 		st.Installed, st.Latest, st.HasUpdate, st.Error)
 
 	json.NewEncoder(w).Encode(map[string]interface{}{
-		"ok":  true,
-		"st":  st,
+		"ok": true,
+		"st": st,
 	})
 }
 
@@ -5086,7 +5450,7 @@ func (s *Server) handleJackettUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	wasRunning := jackett.HealthCheck(s.JackettURL) == nil
+	wasRunning := jackett.HealthCheck(s.jackettURL()) == nil
 	if wasRunning {
 		log.Printf("[jackett] stopping before update")
 		if err := jackett.Stop(dir); err != nil {
@@ -5134,7 +5498,7 @@ func (s *Server) handleJackettStart(w http.ResponseWriter, r *http.Request) {
 	}
 
 	dir := s.jackettInstallDir()
-	url := s.JackettURL
+	url := s.jackettURL()
 	if url == "" {
 		url = fmt.Sprintf("http://127.0.0.1:%d", jackett.DefaultPort)
 	}
@@ -5150,8 +5514,8 @@ func (s *Server) handleJackettStart(w http.ResponseWriter, r *http.Request) {
 	// from its OS-level data folder, not from our install directory.
 	if actualURL != url {
 		log.Printf("[jackett] started on %s (requested %s), adopting", actualURL, url)
-		apiKey := s.JackettAPIKey
-		adminPassword := s.JackettAdminPassword
+		apiKey := s.jackettAPIKey()
+		adminPassword := s.jackettAdminPassword()
 		if d := jackett.Discover(); d.Found {
 			if d.APIKey != "" {
 				apiKey = d.APIKey
@@ -5173,8 +5537,8 @@ func (s *Server) handleJackettStart(w http.ResponseWriter, r *http.Request) {
 // running (or its config file is present) the connection details are filled in
 // automatically. Explicit user settings always win.
 func (s *Server) AutoDiscoverJackett() {
-	hadURL := strings.TrimSpace(s.JackettURL) != ""
-	hadKey := strings.TrimSpace(s.JackettAPIKey) != ""
+	hadURL := strings.TrimSpace(s.jackettURL()) != ""
+	hadKey := strings.TrimSpace(s.jackettAPIKey()) != ""
 
 	d := jackett.Discover()
 	if !d.Found {
@@ -5182,9 +5546,9 @@ func (s *Server) AutoDiscoverJackett() {
 		return
 	}
 
-	url := s.JackettURL
-	apiKey := s.JackettAPIKey
-	adminPassword := s.JackettAdminPassword
+	url := s.jackettURL()
+	apiKey := s.jackettAPIKey()
+	adminPassword := s.jackettAdminPassword()
 	changed := false
 
 	// Only fill in what is missing; never overwrite a working configuration.
@@ -5246,8 +5610,8 @@ func (s *Server) startManagedJackettOnBoot() {
 		log.Printf("[jackett] auto-started at %s", actual)
 		// The port Jackett really uses may differ from the requested one, so
 		// adopt what answered instead of assuming.
-		if actual != "" && actual != s.JackettURL {
-			s.applyJackettSettings(actual, s.JackettAPIKey, s.JackettAdminPassword)
+		if actual != "" && actual != s.jackettURL() {
+			s.applyJackettSettings(actual, s.jackettAPIKey(), s.jackettAdminPassword())
 		}
 		s.refreshJackettCache()
 	}()
@@ -5260,8 +5624,8 @@ func (s *Server) startManagedJackettOnBoot() {
 // be unset under a service manager.
 func (s *Server) databasePathAbs() string {
 	dbPath := ""
-	if s.Agent != nil {
-		dbPath = s.Agent.GetSettings().DatabasePath
+	if s.agent() != nil {
+		dbPath = s.agent().GetSettings().DatabasePath
 	}
 	if dbPath == "" {
 		dbPath = "db.sqlite"
@@ -5344,26 +5708,31 @@ func (s *Server) jackettInstalled() bool {
 // applyJackettSettings stores Jackett connection details in memory and persists
 // them to web-settings.json.
 func (s *Server) applyJackettSettings(url, apiKey, adminPassword string) {
-	s.JackettURL = strings.TrimRight(strings.TrimSpace(url), "/")
-	s.JackettAPIKey = strings.TrimSpace(apiKey)
-	s.JackettAdminPassword = strings.TrimSpace(adminPassword)
+	cleanURL := strings.TrimRight(strings.TrimSpace(url), "/")
+	cleanKey := strings.TrimSpace(apiKey)
+	cleanAdmin := strings.TrimSpace(adminPassword)
+	s.setJackettFields(cleanURL, cleanKey, cleanAdmin)
 
 	ws := s.loadWebSettings()
-	ws.JackettURL = s.JackettURL
-	ws.JackettAPIKey = s.JackettAPIKey
-	ws.JackettAdminPassword = s.JackettAdminPassword
+	ws.JackettURL = cleanURL
+	ws.JackettAPIKey = cleanKey
+	ws.JackettAdminPassword = cleanAdmin
 	s.saveWebSettings(ws)
 
-	jackett.SetProxy(s.ProxyHTTP)
+	jackett.SetProxy(s.proxyHTTP())
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
 	if c, err := r.Cookie("r2c_session"); err == nil {
 		webSessMu.Lock()
 		delete(webSessions, c.Value)
 		webSessMu.Unlock()
 	}
-	http.SetCookie(w, &http.Cookie{Name: "r2c_session", Value: "", Path: "/", MaxAge: -1})
+	clearSessionCookie(w, r)
 	log.Printf("[auth] user logged out")
 	http.Redirect(w, r, "/login", http.StatusSeeOther)
 }
@@ -5380,22 +5749,36 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
+		ip := clientIP(r)
+		if wait, blocked := webLoginLimiter.blocked(ip); blocked {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
+			w.WriteHeader(http.StatusTooManyRequests)
+			msg := "登录尝试过于频繁，请稍后再试。"
+			if lang == "en" {
+				msg = "Too many login attempts. Please try again later."
+			}
+			errMsg := `<div class="err">` + msg + `</div>`
+			fmt.Fprint(w, loginPage(lang, errMsg))
+			return
+		}
 		pw := sanitizePassword(r.FormValue("password"))
-		if pw == webPassword {
+		if verifyPassword(currentWebPassword(), pw) {
 			token := newSessionToken()
-			webSessMu.Lock()
-			webSessions[token] = true
-			webSessMu.Unlock()
-			http.SetCookie(w, &http.Cookie{Name: "r2c_session", Value: token, Path: "/", MaxAge: 86400 * 7})
+			createSession(token)
+			webLoginLimiter.reset(ip)
+			setSessionCookie(w, r, token)
 			http.Redirect(w, r, "/", http.StatusSeeOther)
 			return
 		}
+		webLoginLimiter.fail(ip)
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(http.StatusUnauthorized)
 		errMsg := `<div class="err">` + tr(lang, "wrong_password_html") + `</div>`
 		fmt.Fprint(w, loginPage(lang, errMsg))
 		return
 	}
-	if webPassword == "" {
+	if currentWebPassword() == "" {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
@@ -5408,20 +5791,21 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 }
 
 func sanitizePassword(s string) string {
-	// Trim spaces, remove control characters, limit to 128 chars
+	// Trim spaces, remove control characters, limit to 128 runes.
 	s = strings.TrimSpace(s)
-	if len(s) > 128 {
-		s = s[:128]
-	}
 	// Strip control characters and null bytes
 	var b strings.Builder
 	b.Grow(len(s))
 	for _, r := range s {
-		if r >= 0x20 && r != 0x7F {
+		if r >= 0x20 && r != 0x7F && b.Len() < 512 {
 			b.WriteRune(r)
 		}
 	}
-	return b.String()
+	out := []rune(b.String())
+	if len(out) > 128 {
+		out = out[:128]
+	}
+	return string(out)
 }
 
 func loginPage(lang, errHTML string) string {
@@ -5563,10 +5947,10 @@ func (s *Server) loadRssSubs() []rssSubRow {
 			rows = append(rows, rssSubRow{
 				Site: site, Name: e.Name, URL: e.URL,
 				// The keyword lives in the URL; fall back to the legacy field.
-				Filter:   effectiveFilter(e.URL, e.Filter),
-				Cid:      e.Cid,
-				SavePath: e.SavePath,
-				Enabled:  e.Enabled,
+				Filter:         effectiveFilter(e.URL, e.Filter),
+				Cid:            e.Cid,
+				SavePath:       e.SavePath,
+				Enabled:        e.Enabled,
 				CacheCount:     globalDedup.SubCount(e.Name),
 				IndexerDisplay: parseIndexerFromRSSURL(e.URL),
 			})
@@ -5624,7 +6008,7 @@ func (s *Server) readRssFeeds() map[string][]rssFeedEntry {
 
 func (s *Server) writeRssFeeds(feeds map[string][]rssFeedEntry) {
 	data, _ := json.MarshalIndent(feeds, "", "  ")
-	os.WriteFile(rssJsonPath, data, 0644)
+	_ = atomicfile.WriteFile(rssJsonPath, data, 0600)
 }
 
 func (s *Server) toggleRssSub(site, name string) {
@@ -5686,7 +6070,11 @@ func (s *Server) updateRssSub(site, name, cid, savepath, filter string) {
 }
 
 func (s *Server) handleSubsRun(w http.ResponseWriter, r *http.Request) {
-	if s.Agent == nil {
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if s.agent() == nil {
 		s.renderMsg(w, "", "err_not_logged_in_subs")
 		return
 	}
@@ -5698,6 +6086,12 @@ func (s *Server) handleSubsRun(w http.ResponseWriter, r *http.Request) {
 	if rssURL == "" {
 		s.renderMsg(w, "", "err_rss_empty")
 		return
+	}
+	if !strings.HasPrefix(rssURL, "/") {
+		if err := netguard.ValidateHTTPURL(rssURL); err != nil {
+			s.renderResult(w, "", "invalid RSS URL: "+err.Error())
+			return
+		}
 	}
 	cid := strings.TrimSpace(r.FormValue("cid"))
 	savepath := strings.TrimSpace(r.FormValue("savepath"))
@@ -5781,7 +6175,7 @@ func (s *Server) handleDedupClearAll(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleSubsDirs(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	if s.Agent == nil {
+	if s.agent() == nil {
 		fmt.Fprintf(w, `{"ok":false,"msg":"%s"}`, tr(s.langFromAgent(), "not_logged_in_json"))
 		return
 	}
@@ -5789,7 +6183,7 @@ func (s *Server) handleSubsDirs(w http.ResponseWriter, r *http.Request) {
 	if parentID == "" {
 		parentID = "0"
 	}
-	entries, err := s.Agent.ListDir(parentID)
+	entries, err := s.agent().ListDir(parentID)
 	if err != nil {
 		json.NewEncoder(w).Encode(map[string]interface{}{"ok": false, "msg": err.Error()})
 		return
@@ -5828,8 +6222,8 @@ func (s *Server) renderResult(w http.ResponseWriter, message, errMsg string) {
 
 // langFromAgent returns the user's language preference, defaults to "zh".
 func (s *Server) langFromAgent() string {
-	if s.Agent != nil {
-		if st := s.Agent.GetSettings(); st.Lang != "" {
+	if s.agent() != nil {
+		if st := s.agent().GetSettings(); st.Lang != "" {
 			return st.Lang
 		}
 	}
@@ -5864,45 +6258,38 @@ func (s *Server) pageDataWithCache(page, message, errMsg string) dashboardData {
 	// until a 115 login happened — the cookie and the stored preference were
 	// both set, but the page kept rendering Chinese.
 	lang := "zh"
-	if s.Agent != nil {
-		if st := s.Agent.GetSettings(); st.Lang != "" {
+	if s.agent() != nil {
+		if st := s.agent().GetSettings(); st.Lang != "" {
 			lang = st.Lang
 		}
 	}
 	ws := s.loadWebSettings()
-	if ws.Lang != "" && (s.Agent == nil || s.Agent.GetSettings().Lang == "") {
+	if ws.Lang != "" && (s.agent() == nil || s.agent().GetSettings().Lang == "") {
 		lang = ws.Lang
 	}
 	if lang != "zh" && lang != "en" {
 		lang = "zh"
 	}
 	data := dashboardData{
-		Message:     message,
-		Error:       errMsg,
-		Lang:        lang,
-		T:           langMap(lang),
+		Message: message,
+		Error:   errMsg,
+		Lang:    lang,
+		T:       langMap(lang),
 	}
 	data.PageSize = ws.PageSize
-	if data.PageSize <= 0 { data.PageSize = 50 }
-	if s.Agent != nil {
-		// Cache connection check for 60 seconds
-		if time.Since(s.connCheckTime) < 60*time.Second {
-			data.LoggedIn = s.connCheckLoggedIn
-		} else {
-			if err := s.Agent.TestConnection(); err == nil {
-				data.LoggedIn = true
-				s.connCheckLoggedIn = true
-			} else {
-				s.connCheckLoggedIn = false
-			}
-			s.connCheckTime = time.Now()
+	if data.PageSize <= 0 {
+		data.PageSize = 50
+	}
+	if s.agent() != nil {
+		if s.isAgentLoggedIn(s.agent()) {
+			data.LoggedIn = true
 		}
-
-		data.Cookies = s.Agent.LoadCookiesStr()
+		// 115 cookies are deliberately not rendered into page HTML. The settings
+		// page offers a write-only field so the operator can replace them.
 
 		// Only load full task list for the tasks page; dashboard just needs count
 		if page == "tasks" {
-			tasks, err := s.Agent.ListTasks()
+			tasks, err := s.agent().ListTasks()
 			if err == nil {
 				data.TaskCount = len(tasks)
 				data.Tasks = make([]taskRow, 0, len(tasks))

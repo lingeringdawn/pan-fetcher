@@ -155,7 +155,7 @@ def verify(body: bytes, signature_header: str) -> bool:
 curl -fsSL https://raw.githubusercontent.com/lingeringdawn/pan-fetcher/master/scripts/docker-setup.sh | bash
 ```
 
-打开 `http://localhost:8115`，进入设置页完成配置。
+打开 `http://localhost:8115`，进入设置页完成配置。全新安装首次启动会在日志中生成随机登录密码（Docker 用 `docker compose logs` 查看）；服务默认只监听 `127.0.0.1`，需要局域网访问时把端口映射改为 `8115:8115` 并在配置中设置 `domain = "0.0.0.0"`。
 
 仓库提供的 `docker-compose.yml` 会同时启动 **pan-fetcher 与 Jackett** 两个服务，并共享 Jackett 配置目录（因此 API Key 自动读取，无需手工填写）。数据保存在 `./data`。
 
@@ -192,7 +192,7 @@ install-release.sh purge       # 卸载并删除配置与数据
 
 ### 从源码编译
 
-需要 Go 1.25：
+需要 Go 1.26：
 
 ```bash
 git clone https://github.com/lingeringdawn/pan-fetcher.git
@@ -246,7 +246,8 @@ pan-fetcher fs search-mv <搜索根> <关键词> <目标目录>   # 按关键词
 # config.toml
 [server]
 port = 8115
-# domain = "pan.example.com"           # 域名访问
+# 监听地址：默认 127.0.0.1（仅本机）。需要局域网/公网访问时设为 "0.0.0.0" 或指定网卡 IP。
+# domain = "0.0.0.0"
 # cert_file = "/certs/fullchain.pem"   # HTTPS 证书
 # key_file = "/certs/privkey.pem"
 
@@ -254,11 +255,11 @@ port = 8115
 http = "http://127.0.0.1:7890"         # HTTP 代理（访问 Jackett 等）
 ```
 
-> 登录凭据、通知目标、Jackett 连接、订阅过滤词等均在 Web 设置页管理，保存在数据目录，无需手改配置文件。
+> 登录凭据、通知目标、Jackett 连接、订阅过滤词等均在 Web 设置页管理，保存在数据目录，无需手改配置文件。数据目录中的设置文件权限为 0600；启用访问密码后 `/rss/search` 也需要登录会话（内部订阅调度使用进程内随机令牌，无需配置）。
 
 ## 技术栈
 
-Go 1.25 · SQLite（WAL） · 单体 `html/template`（零前端依赖） · [elevengo](https://github.com/Nahuimi/elevengo) 115 API · Torznab
+Go 1.26 · SQLite（WAL） · 单体 `html/template`（零前端依赖） · [elevengo](https://github.com/Nahuimi/elevengo) 115 API · Torznab
 
 ## 作者
 
@@ -409,7 +410,7 @@ Live log, newest first, auto-refreshing.
 curl -fsSL https://raw.githubusercontent.com/lingeringdawn/pan-fetcher/master/scripts/docker-setup.sh | bash
 ```
 
-Open `http://localhost:8115`. It starts **both pan-fetcher and Jackett**, sharing Jackett's config directory so the API key is picked up automatically. Data lives in `./data`.
+Open `http://localhost:8115`. It starts **both pan-fetcher and Jackett**, sharing Jackett's config directory so the API key is picked up automatically. Data lives in `./data`. On a fresh install the first start generates a random web login password and prints it to the container log (`docker compose logs`); published ports bind to loopback by default.
 
 Images: `lingeringdawn/pan-fetcher:latest` (Docker Hub) or `ghcr.io/lingeringdawn/pan-fetcher:latest` (GHCR).
 
@@ -423,7 +424,7 @@ Installs as a systemd service. Binary in `/opt/pan-fetcher/bin`, data in `/var/l
 
 **Prebuilt binaries:** [GitHub Releases](https://github.com/lingeringdawn/pan-fetcher/releases) — `linux-amd64` and `linux-arm64`.
 
-**From source** (Go 1.25):
+**From source** (Go 1.26):
 
 ```bash
 git clone https://github.com/lingeringdawn/pan-fetcher.git
@@ -475,7 +476,7 @@ pan-fetcher fs search-mv <root> <keyword> <target-dir>   # Search and move by ke
 # config.toml
 [server]
 port = 8115
-# domain = "pan.example.com"
+# domain = "0.0.0.0"   # default is 127.0.0.1 (loopback only)
 # cert_file = "/certs/fullchain.pem"
 # key_file = "/certs/privkey.pem"
 
@@ -483,11 +484,11 @@ port = 8115
 http = "http://127.0.0.1:7890"
 ```
 
-> Credentials, notification targets, the Jackett connection and subscription filters are all managed from the web panel and stored in the data directory — no manual file editing needed.
+> Credentials, notification targets, the Jackett connection and subscription filters are all managed from the web panel and stored in the data directory — no manual file editing needed. Settings files are written with mode 0600. With a web password enabled, `/rss/search` requires a logged-in session as well (the internal scheduler authenticates with a per-process random token).
 
 ### Tech Stack
 
-Go 1.25 · SQLite (WAL) · single `html/template` (zero frontend deps) · [elevengo](https://github.com/Nahuimi/elevengo) · Torznab
+Go 1.26 · SQLite (WAL) · single `html/template` (zero frontend deps) · [elevengo](https://github.com/Nahuimi/elevengo) · Torznab
 
 ### Author
 

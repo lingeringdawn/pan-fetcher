@@ -13,6 +13,9 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"github.com/lingeringdawn/pan-fetcher/internal/atomicfile"
+	"github.com/lingeringdawn/pan-fetcher/internal/netguard"
 )
 
 var (
@@ -21,7 +24,7 @@ var (
 	tzLoc       *time.Location
 	logEnabled  bool
 	logQueue    = make(chan string, 200)
-	client      = &http.Client{Timeout: 10 * time.Second}
+	client      = &http.Client{Timeout: 10 * time.Second, Transport: netguard.GuardedTransport(nil)}
 	recentItems []RecentItem
 	recentMax   = 10
 	recentFile  = "recent-items.json"
@@ -96,7 +99,7 @@ func saveRecentLocked() {
 		log.Printf("[notify] recent save marshal error: %v", err)
 		return
 	}
-	if err := os.WriteFile(recentFile, data, 0644); err != nil {
+	if err := atomicfile.WriteFile(recentFile, data, 0600); err != nil {
 		log.Printf("[notify] recent save write error: %v", err)
 	}
 }

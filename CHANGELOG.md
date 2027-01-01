@@ -15,6 +15,40 @@ gh workflow run release.yml -f promote=vX.Y.Z
 
 预览版不参与 `/releases/latest`，因此面板的检查更新与无人值守的 `docker pull` 都不会拿到未验证的构建。
 
+## v2.0.50
+
+### 安全修复
+- **搜索结果 / TMDB 卡片 / 弹窗 DOM XSS**：搜索结果行、TMDB 卡片与错误提示消息统一经 `escHTML` 转义；链接与海报 URL 只接受 http/https/magnet 与 TMDB 图片前缀；`alertModal`/`confirmAsync` 默认按纯文本渲染。页面不再回显 115 Cookie 与 Web 登录密码；新增 CSP、`X-Content-Type-Options`、`X-Frame-Options`、`Referrer-Policy`、`Permissions-Policy` 与 HTTPS 下的 HSTS。
+- **未认证的 115 登录端点**：`/login/qrcode`、`/login/cookies` 重新要求面板登录会话，并修复 `s.Agent` 替换时的数据竞争。
+- **`/rss/search` 访问控制**：启用 Web 密码后需要登录会话；订阅调度器通过进程内随机 `feed_token` 访问本机回环地址，外部调用受每 IP 60 次/分钟限制，查询词长度与索引器数量均有上限。
+- **Jackett API Key 泄露**：Jackett 传输错误不再携带完整 URL（`*url.Error` 脱敏为 scheme/host/path）；订阅/Webhook 错误与日志中的 `feed_token`、`apikey`、Webhook 密钥同样脱敏。`/api/webhooks` 不再返回已保存的签名密钥。
+- **会话与密码**：会话 Cookie 增加 `HttpOnly`、`Secure`（HTTPS/反代）、`SameSite=Lax`；服务端会话带 7 天有效期并在过期后清理，修改/清除密码会吊销全部会话；登录失败 5 次锁定 15 分钟；密码使用 PBKDF2-HMAC-SHA256（21 万次迭代、随机盐）存储，旧明文自动迁移；新密码至少 10 个字符；登出改为 POST。
+- **默认安全**：`domain` 绑定配置真正生效，默认仅监听 `127.0.0.1`；全新安装首次启动生成随机登录密码并打印到日志；Docker 镜像以非 root 的 `app` 用户运行，Compose 端口默认只映射到宿主回环地址。
+- **CSRF**：所有非 GET/HEAD 请求校验 `Origin`/`Referer`/`Sec-Fetch-Site` 同源；`/subs/run`、`/logout` 仅接受 POST。
+- **更新完整性**：自更新使用精确资产名并校验 SHA-256（GitHub Release 资产 `digest` 或 `checksums-<arch>.txt`），压缩包/解压体积设上限；Jackett 安装/更新同样校验摘要；发布工作流生成并上传 `checksums-<arch>.txt`。
+- **SSRF 出站防护**：新增 `internal/netguard`，所有出站 HTTP 客户端（Jackett、RSS、种子下载、TMDB、Webhook、115、更新）在 DNS 解析后拒绝链路本地（含 `169.254.169.254`）、组播、未指定、CGNAT 等地址；配置的 URL 校验 scheme/host。
+- **敏感文件权限**：`web-settings.json`、`config.toml`、`webhooks.json`、`rss.json` 等含凭据/运行状态的文件以 0600 原子写入。
+- **其他**：`regexp2` 过滤表达式改为可失败编译并设置 2 秒超时；修复 `writeFSResult` 手拼 JSON 与 RSS `<link>` 中的 Host 注入；115 客户端补充整体超时。
+
+### 性能与可靠性
+- **可观测性落盘批处理**：`indexerHealth.Record` 与 `runtimeIssues.Raise/Resolve` 改为内存更新 + 400ms 去抖批量原子写盘，不再按索引器逐个同步重写整份 JSON。
+- **Jackett 扇出与响应上限**：全局最多 8 个并发索引器请求；索引器列表/搜索/配置、RSS/JSON、种子、TMDB、更新包等外部响应均设置字节上限；`/rss/search` 限流。
+- **TMDB 缓存**：`sync.Map` 改为最大 4096 条、TTL 1 小时的缓存；代理/client 变更在锁内替换并保留缓存。
+- **并发安全**：`webPassword`、`s.Agent`、`media.DefaultTMDB`、Jackett 代理 Transport、连接检查缓存、任务计数缓存及 Jackett/代理配置字段均加锁或原子替换；`go test -race ./...` 在 Linux 上覆盖全部包。
+- **HTTP 客户端复用**：按代理 URL 缓存 GitHub/更新客户端；115 客户端加 90s 总超时；按 host 的 RSS 客户端限制 64 个并回收空闲连接；`gofeed` Parser 复用。
+- **SQLite**：启用 WAL、`busy_timeout=5000`、`synchronous=NORMAL`、外键与 `magnet` 索引；`HasMagnetByXt` 改用 `instr` 避免通配符语义。
+- **前端**：`saveSearchState` 250ms 防抖并在 `pagehide` 刷写，避免每次排序/翻页同步序列化全量结果。
+- **原子持久化**：所有运行时 JSON/TOML 写入改为临时文件 + fsync + rename；去重缓存、最近记录、保存的搜索等不再可能被写截断。
+- **遗留订阅路径**：一次处理运行内缓存订阅列表，避免每条资源重复查库；TMDB 客户端每次调用只取一次快照。
+
+### 依赖与工具链
+- 升级 `golang.org/x/net` v0.20.0 → v0.65.0、`golang.org/x/text` v0.45.0、`gofeed` v1.7.0、`go-sqlite3` v1.14.55、`goquery` v1.14.0、`regexp2` v1.12.0；`govulncheck ./...` 由 37 个可达漏洞降为 0。
+- Go 工具链要求提升到 1.26（固定 `toolchain go1.26.12` 补丁版本），发布工作流改用 `go-version-file: go.mod`，Docker 构建镜像同步到 `golang:1.26-alpine`。
+
+### 验证
+- 在 InstaBox 临时 Debian 13 Linux 虚拟机（Go 1.27.1）上原生执行 `go build ./...`、`go vet ./...`、`go test -count=1 ./...` 与 `go test -race -count=1 ./...`，全部通过。
+- 修正 3 处仅 Linux 可编译测试中的错误期望（分面标签/字幕组、`s.agent()` 调用计数、`sha256sum -b` 校验和格式），以及一处临时目录清理后触发的延迟写盘日志。
+
 ## v2.0.49
 
 ### 性能优化

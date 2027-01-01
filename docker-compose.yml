@@ -5,7 +5,10 @@ services:
     container_name: pan-fetcher
     restart: unless-stopped
     ports:
-      - "8115:8115"
+      # Loopback only by default; change to "8115:8115" to expose the panel
+      # to the LAN. A fresh install prints a generated login password to the
+      # container log on first start.
+      - "127.0.0.1:8115:8115"
     volumes:
       - ./data:/app/data
       - ./config.toml:/app/config.toml
@@ -29,7 +32,7 @@ services:
     container_name: jackett
     restart: unless-stopped
     ports:
-      - "9117:9117"
+      - "127.0.0.1:9117:9117"
     volumes:
       # Shared with pan-fetcher above. The image sets XDG_CONFIG_HOME=/config,
       # so Jackett keeps its configuration at /config/Jackett/ServerConfig.json.

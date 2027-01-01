@@ -107,6 +107,7 @@ func TestIssueStoreRaiseResolveAndPersist(t *testing.T) {
 		t.Fatal("a repeat of the same key must not be reported as new")
 	}
 	st.Raise("sub:番剧 A", IssueError, "sub", "番剧 A", "fetch RSS failed")
+	st.Flush()
 
 	list := st.List()
 	if len(list) != 2 {
@@ -123,6 +124,7 @@ func TestIssueStoreRaiseResolveAndPersist(t *testing.T) {
 	// Reload from disk: the panel must survive a restart.
 	st2 := &issueStore{items: make(map[string]*runtimeIssue)}
 	st2.SetPath(path)
+	t.Cleanup(st2.Flush)
 	st2.Load()
 	if len(st2.List()) != 2 {
 		t.Fatalf("reloaded issues = %d, want 2", len(st2.List()))
@@ -230,6 +232,7 @@ func TestIndexerHealthPersists(t *testing.T) {
 	st.SetPath(path)
 	st.Record("mikan", 2*time.Second, nil)
 	st.Record("acgrip", time.Second, errors.New("timeout"))
+	st.Flush()
 
 	st2 := &indexerHealthStore{items: make(map[string]*indexerStat)}
 	st2.SetPath(path)

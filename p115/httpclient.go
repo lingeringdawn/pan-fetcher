@@ -3,10 +3,11 @@ package p115
 import (
 	"bytes"
 	"io"
-	"net"
 	"net/http"
 	"sync"
 	"time"
+
+	"github.com/lingeringdawn/pan-fetcher/internal/netguard"
 )
 
 // apiClient adapts http.Client for the 115 SDK.
@@ -91,11 +92,8 @@ func newTransportClient() *http.Client {
 	transport.MaxIdleConnsPerHost = 10
 	transport.MaxIdleConns = 100
 	transport.IdleConnTimeout = 60 * time.Second
-	transport.DialContext = (&net.Dialer{
-		Timeout:   10 * time.Second,
-		KeepAlive: 60 * time.Second,
-	}).DialContext
+	transport.DialContext = netguard.DialContext
 	transport.TLSHandshakeTimeout = 10 * time.Second
 	transport.ResponseHeaderTimeout = 30 * time.Second
-	return &http.Client{Transport: transport}
+	return &http.Client{Transport: transport, Timeout: 90 * time.Second}
 }

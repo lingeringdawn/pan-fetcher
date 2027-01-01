@@ -5,10 +5,11 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
-	_ "github.com/mattn/go-sqlite3"
 	"github.com/lingeringdawn/pan-fetcher/rsssite"
+	_ "github.com/mattn/go-sqlite3"
 )
 
 type Store struct {
@@ -45,10 +46,25 @@ func NewWithPath(path string) (*Store, error) {
 			return nil, err
 		}
 	}
-	db, err := sql.Open("sqlite3", path)
+	dsn := path
+	// PRAGMA-style DSN options only apply to real files. ":memory:" and shared
+	// in-memory URIs have nothing to put into WAL mode.
+	if !strings.HasPrefix(path, ":memory:") && !strings.Contains(path, "mode=memory") {
+		sep := "?"
+		if strings.Contains(dsn, "?") {
+			sep = "&"
+		}
+		dsn += sep + "_journal_mode=WAL&_busy_timeout=5000&_synchronous=NORMAL&_foreign_keys=on"
+	}
+	db, err := sql.Open("sqlite3", dsn)
 	if err != nil {
 		return nil, err
 	}
+	// SQLite allows one writer at a time. A small pool plus busy_timeout lets
+	// readers overlap without turning concurrent writes into
+	// "database is locked" errors.
+	db.SetMaxOpenConns(4)
+	db.SetMaxIdleConns(2)
 	if err := initSchema(db); err != nil {
 		_ = db.Close()
 		return nil, err
@@ -60,6 +76,9 @@ func NewWithPath(path string) (*Store, error) {
 
 func initSchema(db *sql.DB) error {
 	if _, err := db.Exec("CREATE TABLE if not exists `rss_items` (`id` INTEGER PRIMARY KEY AUTOINCREMENT, `link` VARCHAR(255), `title` VARCHAR(255), `guid` VARCHAR(255), `pubDate` DATETIME, `creator` VARCHAR(255), `summary` TEXT, `content` VARCHAR(255), `isoDate` DATETIME, `categories` VARCHAR(255), `contentSnippet` VARCHAR(255), `done` TINYINT(1) DEFAULT 0, `magnet` VARCHAR(255) NOT NULL, `createdAt` DATETIME NOT NULL, `updatedAt` DATETIME NOT NULL)"); err != nil {
+		return err
+	}
+	if _, err := db.Exec("CREATE INDEX if not exists `idx_rss_items_magnet` ON `rss_items` (`magnet`)"); err != nil {
 		return err
 	}
 	if _, err := db.Exec("CREATE TABLE if not exists `sites_status` (`id` INTEGER PRIMARY KEY AUTOINCREMENT, `name` VARCHAR(255), `needLogin` TINYINT(1), `abnormalOp` TINYINT(1), `createdAt` DATETIME NOT NULL, `updatedAt` DATETIME NOT NULL)"); err != nil {
@@ -139,7 +158,13 @@ func (s *Store) HasMagnetByXt(magnet string) bool {
 	}
 	params := u.Query()
 	xt := params.Get("xt")
-	s.DBInstance.QueryRow("SELECT count(*) AS num FROM rss_items WHERE magnet LIKE ?", "%"+xt+"%").Scan(&count)
+	if xt == "" {
+		return false
+	}
+	// instr avoids LIKE wildcard semantics (an xt containing % or _ would
+	// otherwise match unrelated rows). This legacy helper is only used by the
+	// CLI path; the Web path deduplicates by infohash in memory.
+	s.DBInstance.QueryRow("SELECT count(*) AS num FROM rss_items WHERE instr(magnet, ?) > 0", xt).Scan(&count)
 	return count > 0
 }
 

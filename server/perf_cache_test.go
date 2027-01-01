@@ -125,14 +125,18 @@ func TestLoadWebSettingsConcurrentAccess(t *testing.T) {
 // the single-pass refactor cannot drift from what the chip bar expects.
 func TestCollectSearchFacetsMatchesLegacyRules(t *testing.T) {
 	results := []indexer.SearchResult{
-		{Title: "[豌豆字幕组][标题][1080P][简体][01-24(73-96)][2024][BDRip][BDRip]"},
+		{Title: "[豌豆字幕组][标题][1080P][简体][01-24(73-96)][01(01)][2024][BDRip][BDRip]"},
 		{Title: "【DBD制作组】无标签"},
 		{Title: "[VCB-Studio][繁体][简体]"},
 		{Title: "[vc b] lowercase"},
 	}
 	tags, groups := collectSearchFacets(results)
 
-	wantTags := []string{"豌豆字幕组", "标题", "1080P", "简体", "BDRip", "DBD-Raws", "VCB-Studio", "繁体"}
+	// Legacy tag noise filtering only drops the exact "01(01)"-shaped range
+	// and bare years, so "01-24(73-96)" and lowercase "[vc b]" stay tags.
+	// Group validation is stricter: "vc b" does not start with an uppercase
+	// ASCII letter, so it is not accepted as a fansub group.
+	wantTags := []string{"豌豆字幕组", "标题", "1080P", "简体", "01-24(73-96)", "BDRip", "DBD-Raws", "VCB-Studio", "繁体", "vc b"}
 	if len(tags) != len(wantTags) {
 		t.Fatalf("tags = %q, want %q", tags, wantTags)
 	}
@@ -141,7 +145,7 @@ func TestCollectSearchFacetsMatchesLegacyRules(t *testing.T) {
 			t.Errorf("tags[%d] = %q, want %q (all: %q)", i, tags[i], wantTags[i], tags)
 		}
 	}
-	wantGroups := []string{"豌豆字幕组", "DBD-Raws", "VCB-Studio", "vc b"}
+	wantGroups := []string{"豌豆字幕组", "DBD-Raws", "VCB-Studio"}
 	if len(groups) != len(wantGroups) {
 		t.Fatalf("groups = %q, want %q", groups, wantGroups)
 	}

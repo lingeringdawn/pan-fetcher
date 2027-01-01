@@ -10,12 +10,21 @@ import (
 	"time"
 
 	"github.com/lingeringdawn/pan-fetcher/indexer"
+	"github.com/lingeringdawn/pan-fetcher/internal/atomicfile"
 	"github.com/lingeringdawn/pan-fetcher/jackett"
 )
 
 // indexerSlowThreshold is the point at which a successful indexer response is
 // reported as slow rather than healthy.
 const indexerSlowThreshold = 3 * time.Second
+
+// maxIndexerFanout bounds concurrent upstream indexer requests per search.
+const maxIndexerFanout = 8
+
+// jackettFanoutSlots bounds upstream indexer calls across all searches. Using
+// a per-call channel only capped one request; several concurrent searches (or
+// subscription runs) could still multiply the fan-out.
+var jackettFanoutSlots = make(chan struct{}, maxIndexerFanout)
 
 // indexerStat is the last observed outcome of querying one indexer.
 type indexerStat struct {
@@ -31,16 +40,28 @@ type indexerStat struct {
 
 // indexerHealthStore holds the passive statistics shown in the indexer list.
 type indexerHealthStore struct {
-	mu    sync.Mutex
-	path  string
-	items map[string]*indexerStat
+	mu     sync.Mutex
+	path   string
+	items  map[string]*indexerStat
+	dirty  bool
+	timer  *time.Timer
+	saveMu sync.Mutex
+	// See issueStore: generation/lastWritten stop a delayed older flush from
+	// overwriting a newer snapshot.
+	generation  uint64
+	lastWritten uint64
 }
 
 var indexerHealth = &indexerHealthStore{items: make(map[string]*indexerStat)}
 
 func (st *indexerHealthStore) SetPath(p string) {
 	st.mu.Lock()
+	if st.timer != nil {
+		st.timer.Stop()
+		st.timer = nil
+	}
 	st.path = p
+	st.dirty = false
 	st.mu.Unlock()
 }
 
@@ -70,21 +91,49 @@ func (st *indexerHealthStore) Load() {
 	}
 }
 
-func (st *indexerHealthStore) saveLocked() {
-	if st.path == "" {
+func (st *indexerHealthStore) markDirtyLocked() {
+	st.dirty = true
+	st.generation++
+	if st.path == "" || st.timer != nil {
 		return
 	}
+	st.timer = time.AfterFunc(observabilityFlushDelay, st.Flush)
+}
+
+// Flush writes pending statistics now.
+func (st *indexerHealthStore) Flush() {
+	st.mu.Lock()
+	if st.timer != nil {
+		st.timer.Stop()
+		st.timer = nil
+	}
+	if !st.dirty || st.path == "" {
+		st.mu.Unlock()
+		return
+	}
+	st.dirty = false
+	gen := st.generation
+	path := st.path
 	list := make([]indexerStat, 0, len(st.items))
 	for _, it := range st.items {
 		list = append(list, *it)
+	}
+	st.mu.Unlock()
+
+	st.saveMu.Lock()
+	defer st.saveMu.Unlock()
+	if gen <= st.lastWritten {
+		return
 	}
 	data, err := json.MarshalIndent(list, "", "  ")
 	if err != nil {
 		return
 	}
-	if err := os.WriteFile(st.path, data, 0600); err != nil {
+	if err := atomicfile.WriteFile(path, data, 0600); err != nil {
 		log.Printf("[indexer] 保存失败: %v", err)
+		return
 	}
+	st.lastWritten = gen
 }
 
 // Record stores the result of one query against an indexer.
@@ -113,7 +162,7 @@ func (st *indexerHealthStore) Record(id string, latency time.Duration, err error
 		it.LastError = ""
 		it.OKCount++
 	}
-	st.saveLocked()
+	st.markDirtyLocked()
 }
 
 // Get returns the stats for one indexer, if it has ever been queried.
@@ -224,8 +273,14 @@ func (s *Server) searchJackettSelected(ids []string, q string, offset int) jacke
 		latency time.Duration
 	}
 	ch := make(chan indexerResult, len(ordered))
+	// Bound concurrent upstream calls. Each one may wait up to the Jackett
+	// timeout, so unbounded fan-out lets one search or feed poll pin hundreds
+	// of requests and goroutines.
+	sem := jackettFanoutSlots
 	for _, id := range ordered {
 		go func(id string) {
+			sem <- struct{}{}
+			defer func() { <-sem }()
 			start := time.Now()
 			jr, err := jackett.SearchIndexer(s.jackettConfig(), id, q, nil, offset)
 			ch <- indexerResult{id: id, results: jr, err: err, latency: time.Since(start)}

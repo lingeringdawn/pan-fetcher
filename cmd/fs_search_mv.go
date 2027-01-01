@@ -6,8 +6,8 @@ import (
 	"os"
 	"strings"
 
-	"github.com/spf13/cobra"
 	"github.com/lingeringdawn/pan-fetcher/cloudfs"
+	"github.com/spf13/cobra"
 )
 
 var (

@@ -95,6 +95,11 @@ var (
 
 			server.SetPassword(webPassword)
 			server.LoadPersistedPassword()
+			if generated, err := server.EnsureInitialWebPassword(); err != nil {
+				log.Printf("[auth] failed to generate initial web password: %v", err)
+			} else if generated != "" {
+				log.Printf("[auth] fresh installation: generated web login password %q (change it in Settings)", generated)
+			}
 			srv := server.New(pAgent, cfg.Server.Port)
 			srv.SetDomain(cfg.Server.Domain)
 			srv.SetTLS(cfg.Server.CertFile, cfg.Server.KeyFile)
@@ -136,7 +141,7 @@ func init() {
 	rootCmd.AddCommand(magnetCmd)
 	// server subcommand
 	serverCmd.Flags().IntVarP(&port, "port", "p", 8115, "server port")
-	serverCmd.Flags().StringVar(&domain, "domain", "", "bind domain/IP (e.g. 'example.com' or '0.0.0.0', empty = bind all)")
+	serverCmd.Flags().StringVar(&domain, "domain", "", "bind address (default 127.0.0.1; use 0.0.0.0 to listen on all interfaces)")
 	serverCmd.Flags().StringVar(&certFile, "cert-file", "", "TLS certificate file path")
 	serverCmd.Flags().StringVar(&keyFile, "key-file", "", "TLS private key file path")
 	serverCmd.Flags().StringVar(&webPassword, "web-password", "", "web login password (empty = no auth)")

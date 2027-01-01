@@ -34,7 +34,7 @@ func tmdbFanoutHandler(failPathFragment string, failStatus int) http.HandlerFunc
 			return
 		}
 		title, id := "Movie Title", 11
-		if strings.Contains(r.URL.Path, "/tv/") {
+		if strings.HasSuffix(r.URL.Path, "/tv") || strings.Contains(r.URL.Path, "/tv/") {
 			title, id = "TV Title", 22
 		}
 		json.NewEncoder(w).Encode(map[string]interface{}{

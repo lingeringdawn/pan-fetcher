@@ -3,6 +3,7 @@ package subscribe
 import (
 	"log"
 	"strings"
+	"sync"
 
 	"github.com/lingeringdawn/pan-fetcher/media"
 	"github.com/lingeringdawn/pan-fetcher/store"
@@ -18,19 +19,43 @@ type MatchResult struct {
 // Engine handles subscription matching and RSS processing.
 type Engine struct {
 	Store *store.Store
+	mu    sync.Mutex
+	// subs caches the subscription list for the lifetime of one processing run
+	// so matching N feed items does not query the database N times.
+	subs       []store.Subscription
+	subsLoaded bool
 }
 
 func New(store *store.Store) *Engine {
 	return &Engine{Store: store}
 }
 
+// SetSubscriptions primes the engine with an already-loaded subscription list.
+func (e *Engine) SetSubscriptions(subs []store.Subscription) {
+	e.mu.Lock()
+	e.subs = subs
+	e.subsLoaded = true
+	e.mu.Unlock()
+}
+
 // Match checks a parsed title against all enabled subscriptions.
 // Returns the best match or nil.
 func (e *Engine) Match(info *media.MediaInfo) *MatchResult {
-	subs, err := e.Store.ListSubscriptions()
-	if err != nil {
-		log.Printf("[subscribe] failed to list subscriptions: %v", err)
-		return nil
+	e.mu.Lock()
+	subs := e.subs
+	loaded := e.subsLoaded
+	e.mu.Unlock()
+	if !loaded {
+		list, err := e.Store.ListSubscriptions()
+		if err != nil {
+			log.Printf("[subscribe] failed to list subscriptions: %v", err)
+			return nil
+		}
+		e.mu.Lock()
+		e.subs = list
+		e.subsLoaded = true
+		e.mu.Unlock()
+		subs = list
 	}
 
 	var best *MatchResult
@@ -70,11 +95,13 @@ func matchScore(info *media.MediaInfo, sub *store.Subscription) float64 {
 	titleScore := titleSimilarity(info.Title, sub.Name)
 
 	// TMDB-enhanced matching: try matching against the parsed title's best TMDB entry
-	if titleScore < 0.5 && media.DefaultTMDB != nil {
-		if tmdbResult := media.DefaultTMDB.BestMatch(info.Title, sub.MediaType); tmdbResult != nil {
-			// Also check TMDB display name against subscription
-			if s := titleSimilarity(tmdbResult.DisplayName(), sub.Name); s > titleScore {
-				titleScore = s
+	if titleScore < 0.5 {
+		if tmdbClient := media.GetTMDB(); tmdbClient != nil {
+			if tmdbResult := tmdbClient.BestMatch(info.Title, sub.MediaType); tmdbResult != nil {
+				// Also check TMDB display name against subscription
+				if s := titleSimilarity(tmdbResult.DisplayName(), sub.Name); s > titleScore {
+					titleScore = s
+				}
 			}
 		}
 	}

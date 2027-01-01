@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/lingeringdawn/pan-fetcher/internal/atomicfile"
+
 	"github.com/pelletier/go-toml/v2"
 )
 
@@ -43,10 +45,10 @@ type TOMLDatabaseConfig struct {
 
 // TOMLP115Config represents 115 cloud storage configuration
 type TOMLP115Config struct {
-	ChunkDelay    int  `toml:"chunk_delay"`
-	ChunkSize     int  `toml:"chunk_size"`
-	CooldownMinMs int  `toml:"cooldown_min_ms"`
-	CooldownMaxMs int  `toml:"cooldown_max_ms"`
+	ChunkDelay    int `toml:"chunk_delay"`
+	ChunkSize     int `toml:"chunk_size"`
+	CooldownMinMs int `toml:"cooldown_min_ms"`
+	CooldownMaxMs int `toml:"cooldown_max_ms"`
 }
 
 // TOMLProxyConfig represents proxy configuration
@@ -253,7 +255,7 @@ func SaveProxy(proxyHTTP string) error {
 		return fmt.Errorf("marshal toml: %w", err)
 	}
 
-	if err := os.WriteFile(path, data, 0644); err != nil {
+	if err := atomicfile.WriteFile(path, data, 0600); err != nil {
 		return fmt.Errorf("write config.toml: %w", err)
 	}
 	return nil
@@ -283,7 +285,7 @@ func SaveServerDomain(domain string) error {
 		return fmt.Errorf("marshal toml: %w", err)
 	}
 
-	if err := os.WriteFile(path, data, 0644); err != nil {
+	if err := atomicfile.WriteFile(path, data, 0600); err != nil {
 		return fmt.Errorf("write config.toml: %w", err)
 	}
 	return nil
@@ -313,7 +315,7 @@ func SaveNotifyWebhook(webhook string) error {
 		return fmt.Errorf("marshal toml: %w", err)
 	}
 
-	if err := os.WriteFile(path, data, 0644); err != nil {
+	if err := atomicfile.WriteFile(path, data, 0600); err != nil {
 		return fmt.Errorf("write config.toml: %w", err)
 	}
 	return nil

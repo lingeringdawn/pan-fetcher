@@ -6,7 +6,6 @@ import (
 	"unicode"
 )
 
-
 // splitNavLabel separates a label into a leading icon and the remaining text.
 //
 // The i18n strings no longer carry an emoji — the icon set is drawn by the
@@ -100,26 +99,26 @@ var navIconSVG = map[string]string{
 
 	// Interface icons used outside the sidebar. Same 24x24 grid and stroke
 	// weight as the navigation set, so the whole panel reads as one family.
-	"tmdb":       `<rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18"/><path d="M8 6v3"/><path d="M16 6v3"/><path d="M8 13h2"/><path d="M14 13h2"/><path d="M8 16h2"/><path d="M14 16h2"/>`,
-	"tv":         `<rect x="3" y="7.5" width="18" height="12" rx="2"/><path d="m8 3.5 4 4 4-4"/>`,
-	"download":   `<path d="M12 4v10"/><path d="m7.5 10 4.5 4.5L16.5 10"/><path d="M4 19h16"/>`,
-	"play":       `<path d="M7.5 5.5v13l11-6.5-11-6.5Z"/>`,
-	"edit":       `<path d="M4 20h4L20 8l-4-4L4 16v4Z"/><path d="m14.5 5.5 4 4"/>`,
-	"copy":       `<rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 8.5v-3a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h3"/>`,
-	"close":      `<path d="m6 6 12 12"/><path d="m18 6-12 12"/>`,
-	"warning":    `<path d="M12 4.5 21 19.5H3L12 4.5Z"/><path d="M12 10v4"/><circle cx="12" cy="16.6" r="0.9" fill="currentColor" stroke="none"/>`,
-	"lock":       `<rect x="4.5" y="10" width="15" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>`,
-	"loading":    `<path d="M12 3.5a8.5 8.5 0 1 0 8.5 8.5"/>`,
-	"link":       `<path d="M10 13.5a4 4 0 0 0 5.7 0l2.8-2.8a4 4 0 0 0-5.7-5.7L11.5 6"/><path d="M14 10.5a4 4 0 0 0-5.7 0l-2.8 2.8a4 4 0 0 0 5.7 5.7L12.5 18"/>`,
-	"user":       `<circle cx="12" cy="8.5" r="3.5"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/>`,
-	"external":   `<path d="M14 4h6v6"/><path d="M20 4 11 13"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>`,
-	"bell":       `<path d="M6 9a6 6 0 0 1 12 0c0 4 1.5 5.5 1.5 5.5h-15S6 13 6 9Z"/><path d="M10 18a2 2 0 0 0 4 0"/>`,
-	"settings2":  `<path d="M4 7h10"/><circle cx="17" cy="7" r="2.5"/><path d="M20 17H10"/><circle cx="7" cy="17" r="2.5"/>`,
-	"book":       `<path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H11v16H5.5A1.5 1.5 0 0 1 4 18.5v-13Z"/><path d="M20 5.5A1.5 1.5 0 0 0 18.5 4H13v16h5.5a1.5 1.5 0 0 0 1.5-1.5v-13Z"/>`,
-	"film":       `<rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="M7.5 4.5v15"/><path d="M16.5 4.5v15"/><path d="M3 9.5h4.5M16.5 9.5H21"/><path d="M3 14.5h4.5M16.5 14.5H21"/>`,
-	"plus":       `<path d="M12 5v14"/><path d="M5 12h14"/>`,
-	"check":      `<path d="m5 12.5 4.5 4.5L19 6.5"/>`,
-	"refresh":    `<path d="M20 11a8 8 0 1 0-.7 4.5"/><path d="M20 4.5V11h-6.5"/>`,
+	"tmdb":      `<rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18"/><path d="M8 6v3"/><path d="M16 6v3"/><path d="M8 13h2"/><path d="M14 13h2"/><path d="M8 16h2"/><path d="M14 16h2"/>`,
+	"tv":        `<rect x="3" y="7.5" width="18" height="12" rx="2"/><path d="m8 3.5 4 4 4-4"/>`,
+	"download":  `<path d="M12 4v10"/><path d="m7.5 10 4.5 4.5L16.5 10"/><path d="M4 19h16"/>`,
+	"play":      `<path d="M7.5 5.5v13l11-6.5-11-6.5Z"/>`,
+	"edit":      `<path d="M4 20h4L20 8l-4-4L4 16v4Z"/><path d="m14.5 5.5 4 4"/>`,
+	"copy":      `<rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 8.5v-3a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h3"/>`,
+	"close":     `<path d="m6 6 12 12"/><path d="m18 6-12 12"/>`,
+	"warning":   `<path d="M12 4.5 21 19.5H3L12 4.5Z"/><path d="M12 10v4"/><circle cx="12" cy="16.6" r="0.9" fill="currentColor" stroke="none"/>`,
+	"lock":      `<rect x="4.5" y="10" width="15" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>`,
+	"loading":   `<path d="M12 3.5a8.5 8.5 0 1 0 8.5 8.5"/>`,
+	"link":      `<path d="M10 13.5a4 4 0 0 0 5.7 0l2.8-2.8a4 4 0 0 0-5.7-5.7L11.5 6"/><path d="M14 10.5a4 4 0 0 0-5.7 0l-2.8 2.8a4 4 0 0 0 5.7 5.7L12.5 18"/>`,
+	"user":      `<circle cx="12" cy="8.5" r="3.5"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/>`,
+	"external":  `<path d="M14 4h6v6"/><path d="M20 4 11 13"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>`,
+	"bell":      `<path d="M6 9a6 6 0 0 1 12 0c0 4 1.5 5.5 1.5 5.5h-15S6 13 6 9Z"/><path d="M10 18a2 2 0 0 0 4 0"/>`,
+	"settings2": `<path d="M4 7h10"/><circle cx="17" cy="7" r="2.5"/><path d="M20 17H10"/><circle cx="7" cy="17" r="2.5"/>`,
+	"book":      `<path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H11v16H5.5A1.5 1.5 0 0 1 4 18.5v-13Z"/><path d="M20 5.5A1.5 1.5 0 0 0 18.5 4H13v16h5.5a1.5 1.5 0 0 0 1.5-1.5v-13Z"/>`,
+	"film":      `<rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="M7.5 4.5v15"/><path d="M16.5 4.5v15"/><path d="M3 9.5h4.5M16.5 9.5H21"/><path d="M3 14.5h4.5M16.5 14.5H21"/>`,
+	"plus":      `<path d="M12 5v14"/><path d="M5 12h14"/>`,
+	"check":     `<path d="m5 12.5 4.5 4.5L19 6.5"/>`,
+	"refresh":   `<path d="M20 11a8 8 0 1 0-.7 4.5"/><path d="M20 4.5V11h-6.5"/>`,
 
 	// File-manager icons. Drawn on the same 24x24 grid and 1.75 stroke as the
 	// rest of the set. The filesystem page used to show emoji (📁/📄) that
@@ -702,6 +701,43 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
       });
     }
 
+    // safeHref returns the URL only when it uses an allowed scheme. It is used
+    // before a value is written into an href/data attribute; escHTML is still
+    // applied afterwards so quotes cannot break out of the attribute.
+    function safeHref(u){
+      u=String(u==null?'':u).trim();
+      return /^(https?:\/\/|magnet:\?)/i.test(u)?u:'';
+    }
+
+    // safePosterURL only accepts TMDB image paths; the server builds the prefix.
+    function safePosterURL(u){
+      u=String(u==null?'':u);
+      return /^https:\/\/image\.tmdb\.org\/t\/p\/[A-Za-z0-9_\-./]+$/.test(u)?u:'';
+    }
+
+    // tmdbCardInnerHTML renders one TMDB card. Every upstream-derived string is
+    // escaped; media_type is reduced to a known enum and id to an integer, so
+    // neither can break the inline onclick attribute.
+    function tmdbCardInnerHTML(it){
+      var mt=it.media_type==='movie'?'movie':'tv';
+      var title=escHTML(it.title||'');
+      var year=escHTML(it.year||'');
+      var poster=safePosterURL(it.poster);
+      var posterHTML=poster
+        ?'<img class="tmdb-poster" src="'+escHTML(poster)+'" alt="'+title+'" loading="lazy" onerror="this.parentElement.innerHTML=\'<div class=&#34;tmdb-poster-placeholder&#34;>\'+ICO(\'film\')+\'</div>\'">'
+        :'<div class="tmdb-poster-placeholder">'+ICO(mt==='movie'?'film':'tv')+'</div>';
+      return '<div class="tmdb-poster-wrap">'+posterHTML
+        +'<div class="tmdb-card-overlay"><div class="tmdb-card-title">'+title+'</div><div class="tmdb-card-year">'+year+'</div></div></div>'
+        +'<div class="tmdb-card-type">'+(mt==='movie'?'{{index .T "media_movie"}}':'{{index .T "media_tv"}}')+'</div>';
+    }
+
+    function tmdbCardHTML(it){
+      var mt=it.media_type==='movie'?'movie':'tv';
+      var id=parseInt(it.id,10)||0;
+      return '<div class="tmdb-card" onclick="selectTMDB(\''+mt+'\','+id+')" data-type="'+mt+'" data-id="'+id+'">'
+        +tmdbCardInnerHTML(it)+'</div>';
+    }
+
     // openSubForm shows the add-subscription dialog.
     //
     // Two callers with different needs: the "+ RSS" chip on the search page
@@ -742,8 +778,8 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
       document.getElementById('g-modal').style.display='flex';
     }
     function closeModal(){document.getElementById('g-modal').style.display='none';modalCb=null;}
-    function alertModal(msg){showModal('',msg,[{text:'OK',cls:'var(--accent)',cb:function(){closeModal()}}]);}
-    async function confirmAsync(msg){return new Promise(function(resolve){showModal('',msg,[{text:'Cancel',cls:'var(--danger)',cb:function(){closeModal();resolve(false);}},{text:'OK',cls:'var(--accent)',cb:function(){closeModal();resolve(true);}}]);});}
+    function alertModal(msg){showModal('',escHTML(msg),[{text:'OK',cls:'var(--accent)',cb:function(){closeModal()}}]);}
+    async function confirmAsync(msg){return new Promise(function(resolve){showModal('',escHTML(msg),[{text:'Cancel',cls:'var(--danger)',cb:function(){closeModal();resolve(false);}},{text:'OK',cls:'var(--accent)',cb:function(){closeModal();resolve(true);}}]);});}
     async function promptModal(title,label,defaultValue){return new Promise(function(resolve){var dv=(defaultValue||'').replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;');var body='<div style="margin-bottom:6px;font-size:13px;color:var(--muted);">'+label+'</div><input id="g-modal-input" style="width:100%;padding:8px;border:1px solid var(--line);border-radius:6px;font-size:14px;box-sizing:border-box;" value="'+dv+'" onkeydown="if(event.key===&quot;Enter&quot;)document.getElementById(&quot;g-modal-btn-ok&quot;).click()" autofocus>';showModal(title,body,[{text:'Cancel',cls:'var(--danger)',cb:function(){closeModal();resolve(null);}},{text:'OK',cls:'var(--accent)',id:'g-modal-btn-ok',cb:function(){var v=document.getElementById('g-modal-input').value.trim();closeModal();resolve(v);}}]);});}
     function openSearchModal(){
       var m=document.getElementById('search-modal');
@@ -834,7 +870,9 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
       <a href="/settings"{{if eq .Page "settings"}} class="active"{{end}} title="{{navTitle $.Lang "settings"}}">{{navIcon "settings"}}{{navText $.Lang "settings"}}</a>
     </div>
     <div class="sidebar-footer">
-      <a href="/logout" class="logout-text" title="{{navTitle $.Lang "logout"}}">{{navIcon "logout"}}{{navText $.Lang "logout"}}</a>
+      <form action="/logout" method="post" style="display:inline;margin:0;">
+        <button type="submit" class="logout-text" style="background:none;border:none;padding:0;font:inherit;color:inherit;cursor:pointer;display:flex;align-items:center;gap:8px;width:100%;" title="{{navTitle $.Lang "logout"}}">{{navIcon "logout"}}{{navText $.Lang "logout"}}</button>
+      </form>
       <a href="/about" class="logout-text" title="{{navTitle $.Lang "about"}}">{{navIcon "about"}}{{navText $.Lang "about"}}</a>
     </div>
   </div>
@@ -1132,7 +1170,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
               subCacheData[subKey]=html;
               document.getElementById('cache-list-'+subKey).innerHTML=html;
             }catch(e){
-              document.getElementById('cache-list-'+subKey).innerHTML='{{index .T "load_failed"}}'+e.message;
+              document.getElementById('cache-list-'+subKey).innerHTML='{{index .T "load_failed"}}'+escHTML(e.message);
             }
           }else{
             row.style.display='none';
@@ -1509,7 +1547,16 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
       return true;
     }
 
+    // Saving the whole result set is relatively expensive and sessionStorage is
+    // synchronous, so rendering schedules one debounced write instead of
+    // stringifying on every sort/filter/page interaction.
+    var searchStateTimer=0;
     function saveSearchState(){
+      if(!searchLoaded)return;
+      if(searchStateTimer)clearTimeout(searchStateTimer);
+      searchStateTimer=setTimeout(function(){searchStateTimer=0;saveSearchStateNow();},250);
+    }
+    function saveSearchStateNow(){
       if(!searchLoaded)return;
       try{
         var indexers=[];
@@ -1522,6 +1569,9 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
         }));
       }catch(e){/* quota/unavailable: the in-memory cache still works this page view */}
     }
+    window.addEventListener('pagehide',function(){
+      if(searchStateTimer){clearTimeout(searchStateTimer);searchStateTimer=0;saveSearchStateNow();}
+    });
     function loadSearchState(){
       try{
         var raw=sessionStorage.getItem(SEARCH_STATE_KEY);
@@ -2140,7 +2190,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
         document.querySelectorAll('.search-tab').forEach(function(t){t.classList.toggle('active',t.getAttribute('data-tab')===startTab);});
         renderTMDBCards(startTab);
         showStep('step-tmdb');
-      }catch(e){document.getElementById('tmdb-status').textContent='!'+'请求失败: '+e.message;}
+      }catch(e){document.getElementById('tmdb-status').textContent='!'+'请求失败: '+escHTML(e.message);}
     }
 
     function switchTMDTab(tab){
@@ -2152,15 +2202,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
       var items=tab==='movies'?tmdbMovies:tmdbTV;
       var grid=document.getElementById('tmdb-grid');
       if(!items.length){grid.innerHTML='<div style="grid-column:1/-1;text-align:center;padding:40px;color:var(--muted);">无结果</div>';return;}
-      grid.innerHTML=items.map(function(it){
-        var posterHTML=it.poster
-          ?'<img class="tmdb-poster" src="'+it.poster+'" alt="'+it.title+'" loading="lazy" onerror="this.parentElement.innerHTML=\'<div class=&#34;tmdb-poster-placeholder&#34;>\'+ICO("film")+\'</div>\'">'
-          :'<div class="tmdb-poster-placeholder">'+(it.media_type==='movie'?'film':'tv')+'</div>';
-        return '<div class="tmdb-card" onclick="selectTMDB(\''+it.media_type+'\','+it.id+')" data-type="'+it.media_type+'" data-id="'+it.id+'">'
-          +'<div class="tmdb-poster-wrap">'+posterHTML+'<div class="tmdb-card-overlay"><div class="tmdb-card-title">'+it.title+'</div><div class="tmdb-card-year">'+it.year+'</div></div></div>'
-          +'<div class="tmdb-card-type">'+(it.media_type==='movie'?'电影':'剧集')+'</div>'
-          +'</div>';
-      }).join('');
+      grid.innerHTML=items.map(function(it){return tmdbCardHTML(it);}).join('');
     }
 
     async function selectTMDB(mediaType,id){
@@ -2408,15 +2450,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
         if(moreBtn)moreBtn.style.display='none';
         return;
       }
-      grid.innerHTML=items.map(function(it){
-        var posterHTML=it.poster
-          ?'<img class="tmdb-poster" src="'+it.poster+'" alt="'+it.title+'" loading="lazy" onerror="this.parentElement.innerHTML=\'<div class=&#34;tmdb-poster-placeholder&#34;>\'+ICO("film")+\'</div>\'">'
-          :'<div class="tmdb-poster-placeholder">'+ICO(it.media_type==='movie'?'film':'tv')+'</div>';
-        return '<div class="tmdb-card" onclick="selectTMDB(\''+it.media_type+'\','+it.id+')" data-type="'+it.media_type+'" data-id="'+it.id+'">'
-          +'<div class="tmdb-poster-wrap">'+posterHTML+'<div class="tmdb-card-overlay"><div class="tmdb-card-title">'+it.title+'</div><div class="tmdb-card-year">'+it.year+'</div></div></div>'
-          +'<div class="tmdb-card-type">'+(it.media_type==='movie'?'{{index .T "media_movie"}}':'{{index .T "media_tv"}}')+'</div>'
-          +'</div>';
-      }).join('');
+      grid.innerHTML=items.map(function(it){return tmdbCardHTML(it);}).join('');
       if(moreBtn)moreBtn.style.display='';
     }
 
@@ -2466,12 +2500,11 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
         var items=trendingTab==='movies'?newMovies:newTV;
         items.forEach(function(it){
           var div=document.createElement('div');div.className='tmdb-card';
-          div.setAttribute('onclick',"selectTMDB('"+it.media_type+"',"+it.id+")");
-          div.setAttribute('data-type',it.media_type);div.setAttribute('data-id',it.id);
-          var posterHTML=it.poster
-            ?'<img class="tmdb-poster" src="'+it.poster+'" alt="'+it.title+'" loading="lazy" onerror="this.parentElement.innerHTML=\'<div class=&#34;tmdb-poster-placeholder&#34;>\'+ICO("film")+\'</div>\'">'
-            :'<div class="tmdb-poster-placeholder">'+ICO(it.media_type==='movie'?'film':'tv')+'</div>';
-          div.innerHTML='<div class="tmdb-poster-wrap">'+posterHTML+'<div class="tmdb-card-overlay"><div class="tmdb-card-title">'+it.title+'</div><div class="tmdb-card-year">'+it.year+'</div></div></div><div class="tmdb-card-type">'+(it.media_type==='movie'?'{{index .T "media_movie"}}':'{{index .T "media_tv"}}')+'</div>';
+          var mt=it.media_type==='movie'?'movie':'tv';
+          var id=parseInt(it.id,10)||0;
+          div.setAttribute('onclick',"selectTMDB('"+mt+"',"+id+")");
+          div.setAttribute('data-type',mt);div.setAttribute('data-id',String(id));
+          div.innerHTML=tmdbCardInnerHTML(it);
           frag.appendChild(div);
         });
         grid.appendChild(frag);
@@ -2600,10 +2633,15 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
 
       function buildRowHTML(item, idx, pageStart){
         var num=pageStart+idx+1;
-        var title=item.page_url?'<a href="'+item.page_url+'" target="_blank">'+(item.title||'')+'</a>':(item.title||'');
-        var esc=function(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/"/g,'&quot;');};
-        var check=item.magnet_url?'<input type="checkbox" class="result-check" data-magnet="'+esc(item.magnet_url)+'" data-title="'+esc(item.title)+'" onchange="updateSelectedCount()" style="cursor:pointer;">':'';
-        return '<tr data-title="'+esc(item.title)+'" data-group="'+esc(item.group)+'"><td class="muted" style="font-size:11px;text-align:center;">'+num+'</td><td>'+title+'</td><td class="muted">'+(item.size||'-')+'</td><td>'+(item.seeders||0)+'</td><td class="muted" style="font-size:11px;">'+(item.date||'')+'</td><td class="muted">'+(item.indexer||'')+'</td><td style="text-align:center;">'+check+'</td></tr>';
+        // Indexer titles and URLs are attacker-controlled upstream data. Never
+        // concatenate them into HTML unescaped, and only link to allowed schemes.
+        var title=escHTML(item.title||'');
+        var href=safeHref(item.page_url);
+        if(href){title='<a href="'+escHTML(href)+'" target="_blank" rel="noopener noreferrer">'+title+'</a>';}
+        var magnet=safeHref(item.magnet_url);
+        var check=magnet?'<input type="checkbox" class="result-check" data-magnet="'+escHTML(magnet)+'" data-title="'+escHTML(item.title)+'" onchange="updateSelectedCount()" style="cursor:pointer;">':'';
+        var seeders=parseInt(item.seeders,10)||0;
+        return '<tr data-title="'+escHTML(item.title)+'" data-group="'+escHTML(item.group)+'"><td class="muted" style="font-size:11px;text-align:center;">'+num+'</td><td>'+title+'</td><td class="muted">'+escHTML(item.size||'-')+'</td><td>'+seeders+'</td><td class="muted" style="font-size:11px;">'+escHTML(item.date||'')+'</td><td class="muted">'+escHTML(item.indexer||'')+'</td><td style="text-align:center;">'+check+'</td></tr>';
       }
 
       function renderPagination(){
@@ -2705,7 +2743,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
         try{
           let r=await fetch('/subs/dirs?pid='+pid);
           let j=await r.json();
-          if(!j.ok){showModal('{{index .T "error_label"}}','<p>'+j.msg+'</p>');return;}
+          if(!j.ok){showModal('{{index .T "error_label"}}','<p>'+escHTML(j.msg)+'</p>');return;}
           if(!j.entries)j.entries=[];
           if(!Array.isArray(j.entries))j.entries=[];
           var html='<div style="max-height:300px;overflow-y:auto;">';
@@ -2720,7 +2758,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
           });
           html+='</div>';
           updateBrowseModal('{{index $.T "select_dir_title"}}'.replace('%s',pid),html,pid);
-        }catch(e){showModal('{{index $.T "error_label"}}','<p>'+e.message+'</p>');}
+        }catch(e){showModal('{{index $.T "error_label"}}','<p>'+escHTML(e.message)+'</p>');}
       }
       function updateBrowseModal(title,body,pid){
         document.getElementById('g-modal-title').textContent=title;
@@ -2911,7 +2949,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
           document.getElementById('jk-batch-btn').innerHTML='<button onclick="jkActivateSelected()" style="margin:0 0 0 12px;padding:4px 12px;font-size:12px;background:var(--accent);">{{index .T "idx_batch_add"}}</button>';
           ct.innerHTML=h;
         }catch(e){
-          ct.innerHTML='<div class="hint" style="color:var(--danger);">'+ICO('close')+' '+e.message+'</div>';
+          ct.innerHTML='<div class="hint" style="color:var(--danger);">'+ICO('close')+' '+escHTML(e.message)+'</div>';
           cnt.textContent='?';
         }
       }
@@ -2931,13 +2969,13 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
           var r=await fetch('/indexers/jackett/all');
           var j=await r.json();
           if(!j.ok||!j.data){
-            document.getElementById('jk-add-list').innerHTML='<span class="hint" style="color:var(--danger);">'+ICO('close')+' '+j.msg+'</span>';
+            document.getElementById('jk-add-list').innerHTML='<span class="hint" style="color:var(--danger);">'+ICO('close')+' '+escHTML(j.msg)+'</span>';
             return;
           }
           jkAllData=j.data;
           renderJKAddList();
         }catch(e){
-          document.getElementById('jk-add-list').innerHTML='<span class="hint" style="color:var(--danger);">'+ICO('close')+' '+e.message+'</span>';
+          document.getElementById('jk-add-list').innerHTML='<span class="hint" style="color:var(--danger);">'+ICO('close')+' '+escHTML(e.message)+'</span>';
         }
       }
 
@@ -3082,7 +3120,9 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
       }
       async function jkDeactivate(id){
         var row=document.getElementById('jk-row-'+id);
-        if(row){row.style.opacity='1';var td=row.querySelectorAll('td');if(td.length>=6)td[5].innerHTML='<button onclick="jkActivate(\''+id+'\')" style="padding:2px 6px;font-size:11px;margin:0;background:var(--accent);">+</button>';if(td.length>=1)td[0].innerHTML='<input type="checkbox" name="jk_ids" value="'+id+'" style="width:auto;margin:0;">';}
+        if(row){row.style.opacity='1';var td=row.querySelectorAll('td');
+          if(td.length>=6)td[5].innerHTML='<button onclick="jkActivate(\''+escHTML(id)+'\')" style="padding:2px 6px;font-size:11px;margin:0;background:var(--accent);">+</button>';
+          if(td.length>=1)td[0].innerHTML='<input type="checkbox" name="jk_ids" value="'+escHTML(id)+'" style="width:auto;margin:0;">';}
         await apiPost('jk_deactivate',{id});
         location.reload();
       }
@@ -3118,7 +3158,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;">
           <div style="flex:3;min-width:240px;">
             <label>{{index .T "cookies_label"}}</label>
-            <input name="cookies" form="frm-cookies" placeholder="{{index .T "cookies_ph"}}" value="{{.Cookies}}">
+            <input name="cookies" form="frm-cookies" type="password" autocomplete="off" placeholder="{{index .T "cookies_ph"}}" value="">
           </div>
           <button type="submit" form="frm-cookies" style="margin-top:0;">{{index .T "update_cookies"}}</button>
           <button type="button" id="qr-login-btn" onclick="startQRLogin()" style="margin-top:0;padding:8px 14px;background:var(--accent-2);color:#fff;border-radius:10px;font-size:14px;border:none;cursor:pointer;">{{index .T "qr_login"}}</button>
@@ -3163,8 +3203,8 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
           try{
             var r=await fetch('/settings/test115');
             var j=await r.json();
-            if(j.ok){sp.innerHTML=ICO('check')+' '+j.msg;sp.style.color='var(--accent-2)';}
-            else{sp.innerHTML=ICO('close')+' '+j.msg;sp.style.color='var(--danger)';}
+            if(j.ok){sp.innerHTML=ICO('check')+' '+escHTML(j.msg);sp.style.color='var(--accent-2)';}
+            else{sp.innerHTML=ICO('close')+' '+escHTML(j.msg);sp.style.color='var(--danger)';}
           }catch(e){sp.innerHTML='{{ico "close"}}{{index .T "net_error"}}';sp.style.color='var(--danger)';}
           btn.disabled=false;
         }
@@ -3180,8 +3220,8 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
             fd.append('apikey',keyEl.value.trim());
             var r=await fetch('/settings/test-jackett',{method:'POST',body:fd});
             var j=await r.json();
-            if(j.ok){sp.innerHTML=ICO('check')+' '+j.msg;sp.style.color='var(--accent-2)';}
-            else{sp.innerHTML=ICO('close')+' '+j.msg;sp.style.color='var(--danger)';}
+            if(j.ok){sp.innerHTML=ICO('check')+' '+escHTML(j.msg);sp.style.color='var(--accent-2)';}
+            else{sp.innerHTML=ICO('close')+' '+escHTML(j.msg);sp.style.color='var(--danger)';}
           }catch(e){sp.innerHTML='{{ico "close"}}{{index .T "net_error"}}';sp.style.color='var(--danger)';}
           btn.disabled=false;
         }
@@ -3206,7 +3246,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
             webhookEvents=j.events||[];
             applyWebhooks(j.webhooks||[]);
           }catch(e){
-            box.innerHTML='<span class="hint" style="color:var(--danger);">'+ICO('close')+' '+e.message+'</span>';
+            box.innerHTML='<span class="hint" style="color:var(--danger);">'+ICO('close')+' '+escHTML(e.message)+'</span>';
           }
         }
 
@@ -3473,7 +3513,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
             if(!j.ok){ if(el) el.innerHTML='<span class="hint" style="color:var(--danger);">'+ICO('close')+' '+(j.msg||'failed')+'</span>'; return; }
             renderJKEnv(j.env,j.usable);
           }catch(e){
-            if(el) el.innerHTML='<span class="hint" style="color:var(--danger);">'+ICO('close')+' '+e.message+'</span>';
+            if(el) el.innerHTML='<span class="hint" style="color:var(--danger);">'+ICO('close')+' '+escHTML(e.message)+'</span>';
           }
         }
 
@@ -3491,7 +3531,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
             }
             if(j.env) renderJKEnv(j.env,j.usable);
           }catch(e){
-            if(out) out.innerHTML='<span style="color:var(--danger);">'+ICO('close')+' '+e.message+'</span>';
+            if(out) out.innerHTML='<span style="color:var(--danger);">'+ICO('close')+' '+escHTML(e.message)+'</span>';
           }
         }
 
@@ -3512,7 +3552,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
             if(j.ok) setTimeout(function(){location.reload();},1500);
             else if(btn){btn.disabled=false;btn.textContent='{{index .T "jk_install_btn"}}';}
           }catch(e){
-            if(out) out.innerHTML='<span style="color:var(--danger);">'+ICO('close')+' '+e.message+'</span>';
+            if(out) out.innerHTML='<span style="color:var(--danger);">'+ICO('close')+' '+escHTML(e.message)+'</span>';
             if(btn){btn.disabled=false;btn.textContent='{{index .T "jk_install_btn"}}';}
           }
         }
@@ -3533,7 +3573,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
             if(j.ok) setTimeout(function(){location.reload();},1500);
             else if(btn){btn.disabled=false;btn.textContent='{{index .T "jk_uninstall_btn"}}';}
           }catch(e){
-            if(out) out.innerHTML='<span style="color:var(--danger);">'+ICO('close')+' '+e.message+'</span>';
+            if(out) out.innerHTML='<span style="color:var(--danger);">'+ICO('close')+' '+escHTML(e.message)+'</span>';
             if(btn){btn.disabled=false;btn.textContent='{{index .T "jk_uninstall_btn"}}';}
           }
         }
@@ -3568,7 +3608,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
             h+='<div id="jk-update-result" style="margin-top:8px;font-size:12px;"></div>';
             el.innerHTML=h;
           }catch(e){
-            if(el) el.innerHTML='<span class="hint" style="color:var(--danger);">'+ICO('close')+' '+e.message+'</span>';
+            if(el) el.innerHTML='<span class="hint" style="color:var(--danger);">'+ICO('close')+' '+escHTML(e.message)+'</span>';
           }
         }
 
@@ -3590,7 +3630,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
               out.innerHTML+='<div style="margin-top:8px;"><button type="button" onclick="jkStart()" style="margin:0;padding:5px 12px;font-size:12px;background:var(--accent-2);">{{index .T "jk_start_btn"}}</button></div>';
             }
           }catch(e){
-            if(out) out.innerHTML='<span style="color:var(--danger);">'+ICO('close')+' '+e.message+'</span>';
+            if(out) out.innerHTML='<span style="color:var(--danger);">'+ICO('close')+' '+escHTML(e.message)+'</span>';
           }
         }
 
@@ -3602,7 +3642,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
             var j=await r.json();
             if(out) out.innerHTML='<span style="color:'+(j.ok?'var(--accent-2)':'var(--danger)')+';">'+ICO(j.ok?'check':'close')+' '+(j.msg||'')+'</span>';
           }catch(e){
-            if(out) out.innerHTML='<span style="color:var(--danger);">'+ICO('close')+' '+e.message+'</span>';
+            if(out) out.innerHTML='<span style="color:var(--danger);">'+ICO('close')+' '+escHTML(e.message)+'</span>';
           }
         }
         async function checkUpdate(){
@@ -3613,10 +3653,10 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
             var r=await fetch('/settings/check-update');
             var j=await r.json();
             if(j.has_update){
-              sp.innerHTML='{{index .T "update_new_found"}}'.replace('%s','<b>'+j.latest+'</b>').replace('%s','<b>'+j.current+'</b>')+' <button type="button" id="do-update-btn" onclick="doUpdate()" style="margin:0 0 0 8px;padding:4px 10px;font-size:12px;background:var(--accent);">{{index .T "update_do_btn"}}</button>';
+              sp.innerHTML='{{index .T "update_new_found"}}'.replace('%s','<b>'+escHTML(j.latest)+'</b>').replace('%s','<b>'+escHTML(j.current)+'</b>')+' <button type="button" id="do-update-btn" onclick="doUpdate()" style="margin:0 0 0 8px;padding:4px 10px;font-size:12px;background:var(--accent);">{{index .T "update_do_btn"}}</button>';
               sp.style.color='var(--accent-2)';
             }else if(j.latest){
-              sp.innerHTML='{{ico "check"}}{{index .T "update_already_latest"}} ('+j.latest+')';sp.style.color='var(--accent-2)';
+              sp.innerHTML='{{ico "check"}}{{index .T "update_already_latest"}} ('+escHTML(j.latest)+')';sp.style.color='var(--accent-2)';
             }else{
               sp.innerHTML='{{ico "close"}}{{index .T "update_fetch_failed"}}';sp.style.color='var(--danger)';
             }
@@ -3630,8 +3670,8 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
           try{
             var r=await fetch('/settings/update',{method:'POST'});
             var j=await r.json();
-            if(j.ok){sp.innerHTML=ICO('check')+' '+j.msg;sp.style.color='var(--accent-2)';setTimeout(function(){location.reload();},3000);}
-            else{sp.innerHTML=ICO('close')+' '+j.msg;sp.style.color='var(--danger)';var b=document.getElementById('check-update-btn');if(b)b.disabled=false;}
+            if(j.ok){sp.innerHTML=ICO('check')+' '+escHTML(j.msg);sp.style.color='var(--accent-2)';setTimeout(function(){location.reload();},3000);}
+            else{sp.innerHTML=ICO('close')+' '+escHTML(j.msg);sp.style.color='var(--danger)';var b=document.getElementById('check-update-btn');if(b)b.disabled=false;}
           }catch(e){sp.innerHTML='{{ico "close"}}{{index .T "net_error"}}';sp.style.color='var(--danger)';var b=document.getElementById('check-update-btn');if(b)b.disabled=false;}
         }
       </script>
@@ -3651,7 +3691,10 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
             </div>
             <div style="flex:1;min-width:120px;">
               <label>{{index .T "web_pw"}}</label>
-              <input name="web_password" type="password" placeholder="{{index .T "web_pw_ph"}}" value="{{.Settings.WebPassword}}" maxlength="128">
+              <input name="web_password" type="password" autocomplete="new-password" placeholder="{{index .T "web_pw_ph"}}" value="" maxlength="128">
+              <label style="display:flex;align-items:center;gap:6px;font-weight:400;font-size:12px;margin-top:6px;">
+                <input type="checkbox" name="web_password_clear" value="1" style="width:auto;margin:0;"> {{index .T "web_pw_clear"}}
+              </label>
             </div>
             <div style="flex:1;min-width:130px;">
               <label>{{index .T "timezone_label"}}</label>
@@ -3901,8 +3944,8 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
       document.getElementById('g-modal').style.display='flex';
     }
     function closeModal(){document.getElementById('g-modal').style.display='none';modalCb=null;}
-    function alertModal(msg){showModal('',msg,[{text:'OK',cls:'var(--accent)',cb:function(){closeModal()}}]);}
-    async function confirmAsync(msg){return new Promise(function(resolve){showModal('',msg,[{text:'Cancel',cls:'var(--danger)',cb:function(){closeModal();resolve(false);}},{text:'OK',cls:'var(--accent)',cb:function(){closeModal();resolve(true);}}]);});}
+    function alertModal(msg){showModal('',escHTML(msg),[{text:'OK',cls:'var(--accent)',cb:function(){closeModal()}}]);}
+    async function confirmAsync(msg){return new Promise(function(resolve){showModal('',escHTML(msg),[{text:'Cancel',cls:'var(--danger)',cb:function(){closeModal();resolve(false);}},{text:'OK',cls:'var(--accent)',cb:function(){closeModal();resolve(true);}}]);});}
     async function promptModal(title,label,defaultValue){return new Promise(function(resolve){var dv=(defaultValue||'').replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;');var body='<div style="margin-bottom:6px;font-size:13px;color:var(--muted);">'+label+'</div><input id="g-modal-input" style="width:100%;padding:8px;border:1px solid var(--line);border-radius:6px;font-size:14px;box-sizing:border-box;" value="'+dv+'" onkeydown="if(event.key===&quot;Enter&quot;)document.getElementById(&quot;g-modal-btn-ok&quot;).click()" autofocus>';showModal(title,body,[{text:'Cancel',cls:'var(--danger)',cb:function(){closeModal();resolve(null);}},{text:'OK',cls:'var(--accent)',id:'g-modal-btn-ok',cb:function(){var v=document.getElementById('g-modal-input').value.trim();closeModal();resolve(v);}}]);});}
     function submitConfirm(form,msg){if(event)event.preventDefault();confirmAsync(msg).then(function(ok){if(ok)form.submit();});}
     async function fsApi(endpoint,body){var r=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(body)});var t=await r.text();try{return JSON.parse(t);}catch(e){return{status:'error',message:t}}}

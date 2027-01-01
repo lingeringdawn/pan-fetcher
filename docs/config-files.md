@@ -1,4 +1,4 @@
-﻿# 配置文件说明
+# 配置文件说明
 
 pan-fetcher 使用多层配置，按优先级：CLI 参数 > config.toml > 默认值。
 
@@ -10,6 +10,8 @@ cookies = "UID=xxx; CID=xxx; SEID=xxx; KID=xxx"
 
 [server]
 port = 8115
+# 监听地址，默认 127.0.0.1（仅本机）；Docker/局域网部署设为 "0.0.0.0"
+# domain = "0.0.0.0"
 
 [p115]
 chunk_delay = 2
@@ -59,9 +61,13 @@ Web 面板设置（自动维护）：
   "cooldown_min": 1000,
   "cooldown_max": 1100,
   "subs_interval": 60,
-  "web_password": ""
+  "web_password": "pbkdf2-sha256$210000$...$..."
 }
 ```
+
+> `web_password` 只保存 PBKDF2-HMAC-SHA256 哈希；旧版明文值会在首次加载时自动迁移。
+> 该文件含 Jackett/TMDB 密钥，权限固定为 0600。全新安装未提供 `--web-password` 时，
+> 首次启动会生成随机登录密码并打印到日志，不会以“无密码”状态暴露。
 
 ## dedup-cache.json
 
@@ -69,4 +75,4 @@ Web 面板设置（自动维护）：
 
 ## .cookies
 
-115 Cookies 纯文本文件，由设置页或 CLI 管理。
+115 Cookies 纯文本文件，由设置页或 CLI 管理，权限 0600。

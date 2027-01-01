@@ -624,4 +624,3 @@ func TestSetURLKeyword(t *testing.T) {
 		})
 	}
 }
-

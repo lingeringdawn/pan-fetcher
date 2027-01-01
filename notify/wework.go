@@ -46,7 +46,7 @@ func sendWework(url string, client *http.Client, content string) error {
 	}
 	resp, err := client.Post(url, "application/json", bytes.NewReader(body))
 	if err != nil {
-		return err
+		return RedactError(err)
 	}
 	defer resp.Body.Close()
 

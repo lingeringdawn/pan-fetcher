@@ -16,9 +16,9 @@ type fakeServerAgent struct {
 	cidValues   []string
 	savePaths   []string
 	rssURLs     []string
-	clearTypes   []int
-	userInfo     elevengo.UserInfo
-	storeClosed  bool
+	clearTypes  []int
+	userInfo    elevengo.UserInfo
+	storeClosed bool
 }
 
 func (f *fakeServerAgent) AddMagnetTask(tasks []string, cid, savepath string) error {
@@ -64,20 +64,24 @@ func (f *fakeServerAgent) GetEntry(entryID string) (p115pkg.DirEntry, error) {
 	return p115pkg.DirEntry{}, nil
 }
 
-func (f *fakeServerAgent) ProcessRssWithSubscriptions(url string)           {}
-func (f *fakeServerAgent) ListSubscriptions() ([]p115pkg.SubInfo, error)    { return nil, nil }
+func (f *fakeServerAgent) ProcessRssWithSubscriptions(url string)                   {}
+func (f *fakeServerAgent) ListSubscriptions() ([]p115pkg.SubInfo, error)            { return nil, nil }
 func (f *fakeServerAgent) AddSubscription(name, mtype, cid, sp string, s int) error { return nil }
-func (f *fakeServerAgent) UpdateSubscription(id int, name, mtype, cid, sp string, s int, en bool) error { return nil }
-func (f *fakeServerAgent) DeleteSubscription(id int) error                  { return nil }
-func (f *fakeServerAgent) GetSettings() p115pkg.AppSettings                   { return p115pkg.AppSettings{} }
-func (f *fakeServerAgent) UpdateSettings(s p115pkg.AppSettings) error         { return nil }
-func (f *fakeServerAgent) TestConnection() error                               { return nil }
-func (f *fakeServerAgent) LoadCookiesStr() string                               { return "" }
-func (f *fakeServerAgent) Mkdir(parentID, name string) (p115pkg.DirEntry, error) { return p115pkg.DirEntry{}, nil }
-func (f *fakeServerAgent) RenameEntry(entryID, newName string) error              { return nil }
-func (f *fakeServerAgent) DeleteEntry(entryID string) error                       { return nil }
-func (f *fakeServerAgent) MoveEntry(targetDirID, entryID string) error            { return nil }
-func (f *fakeServerAgent) Copy(targetDirID, entryID string) error                 { return nil }
+func (f *fakeServerAgent) UpdateSubscription(id int, name, mtype, cid, sp string, s int, en bool) error {
+	return nil
+}
+func (f *fakeServerAgent) DeleteSubscription(id int) error            { return nil }
+func (f *fakeServerAgent) GetSettings() p115pkg.AppSettings           { return p115pkg.AppSettings{} }
+func (f *fakeServerAgent) UpdateSettings(s p115pkg.AppSettings) error { return nil }
+func (f *fakeServerAgent) TestConnection() error                      { return nil }
+func (f *fakeServerAgent) LoadCookiesStr() string                     { return "" }
+func (f *fakeServerAgent) Mkdir(parentID, name string) (p115pkg.DirEntry, error) {
+	return p115pkg.DirEntry{}, nil
+}
+func (f *fakeServerAgent) RenameEntry(entryID, newName string) error   { return nil }
+func (f *fakeServerAgent) DeleteEntry(entryID string) error            { return nil }
+func (f *fakeServerAgent) MoveEntry(targetDirID, entryID string) error { return nil }
+func (f *fakeServerAgent) Copy(targetDirID, entryID string) error      { return nil }
 
 func newTestServer() (*Server, *fakeServerAgent, *http.ServeMux) {
 	fake := &fakeServerAgent{

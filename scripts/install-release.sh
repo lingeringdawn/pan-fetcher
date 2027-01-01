@@ -103,6 +103,9 @@ cookies_file = ".cookies"
 
 [server]
 port = ${SERVICE_PORT}
+# The systemd service is meant to be reached remotely; set a specific address
+# (or 127.0.0.1 behind a reverse proxy) to narrow the listener.
+domain = "0.0.0.0"
 
 [database]
 path = "db.sqlite"

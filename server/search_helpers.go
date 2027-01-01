@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lingeringdawn/pan-fetcher/internal/atomicfile"
+
 	"github.com/lingeringdawn/pan-fetcher/indexer"
 )
 
@@ -68,7 +70,7 @@ func (s *Server) loadSavedSearches() []savedSearch {
 
 func (s *Server) saveSearches(searches []savedSearch) {
 	data, _ := json.MarshalIndent(searches, "", "  ")
-	os.WriteFile(s.dataFile("saved-searches.json"), data, 0644)
+	_ = atomicfile.WriteFile(s.dataFile("saved-searches.json"), data, 0600)
 }
 
 func (s *Server) handleSearchSubscribe(w http.ResponseWriter, r *http.Request) {
@@ -240,7 +242,7 @@ func addRSSFeed(rssURL, name, filter, cid, savepath string) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(rssJsonPath, data, 0644)
+	return atomicfile.WriteFile(rssJsonPath, data, 0600)
 }
 
 type rssFeedEntry struct {

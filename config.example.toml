@@ -11,8 +11,9 @@ cookies_file = '.cookies'
 [server]
 # Web 管理面板端口，0 表示不启用
 port = 8115
-# 访问域名，用于外网访问 Web 面板
-# domain = 'pan.example.com'
+# 监听地址，默认 127.0.0.1（仅本机可访问）。
+# 需要局域网或公网访问时改为 '0.0.0.0' 或指定网卡 IP；使用反向代理时可保持回环地址。
+# domain = '0.0.0.0'
 # HTTPS/TLS 证书（两者都配置即启用 HTTPS）
 # cert_file = '/etc/ssl/certs/pan-fetcher.pem'
 # key_file = '/etc/ssl/private/pan-fetcher.key'

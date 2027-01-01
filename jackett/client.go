@@ -15,10 +15,12 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/lingeringdawn/pan-fetcher/internal/netguard"
 )
 
 var (
-	client    = &http.Client{Timeout: 60 * time.Second, Transport: newTransport()}
+	client    = &http.Client{Timeout: 60 * time.Second, Transport: newSwitchTransport()}
 	cookieMu  sync.Mutex
 	cookieJar *cookiejar.Jar
 )
@@ -36,7 +38,35 @@ func newTransport() *http.Transport {
 	t.MaxIdleConns = 100
 	t.MaxIdleConnsPerHost = 32
 	t.IdleConnTimeout = 90 * time.Second
+	t.ResponseHeaderTimeout = 30 * time.Second
+	t.DialContext = netguard.DialContext
 	return t
+}
+
+// switchTransport swaps the underlying transport atomically (under a lock)
+// when the proxy setting changes. Writing client.Transport while requests are
+// in flight was a data race; callers keep using one stable RoundTripper.
+type switchTransport struct {
+	mu   sync.RWMutex
+	base *http.Transport
+}
+
+func newSwitchTransport() *switchTransport {
+	return &switchTransport{base: newTransport()}
+}
+
+func (t *switchTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	t.mu.RLock()
+	base := t.base
+	t.mu.RUnlock()
+	return base.RoundTrip(req)
+}
+
+// current returns the active underlying transport (used by tests).
+func (t *switchTransport) current() *http.Transport {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	return t.base
 }
 
 // requestTimeout bounds a single Jackett API call. It matches the client
@@ -58,20 +88,29 @@ func init() {
 
 // SetProxy configures an HTTP proxy for the Jackett client.
 func SetProxy(proxyURL string) {
-	if proxyURL == "" {
-		client.Transport = newTransport()
+	st, ok := client.Transport.(*switchTransport)
+	if !ok {
 		return
 	}
-	if u, err := url.Parse(proxyURL); err == nil {
-		t := newTransport()
+	t := newTransport()
+	if proxyURL != "" {
+		u, err := url.Parse(proxyURL)
+		if err != nil {
+			return
+		}
 		t.Proxy = http.ProxyURL(u)
-		client.Transport = t
 	}
+	st.mu.Lock()
+	st.base = t
+	st.mu.Unlock()
 }
 
 // Login authenticates with the Jackett admin UI and stores the session cookie.
 // Uses cfg.AdminPassword if set, otherwise falls back to cfg.APIKey.
 func Login(cfg Config) error {
+	if err := netguard.ValidateHTTPURL(cfg.URL); err != nil {
+		return err
+	}
 	password := cfg.AdminPassword
 	if password == "" {
 		password = cfg.APIKey
@@ -82,15 +121,12 @@ func Login(cfg Config) error {
 
 	// Use a client that does NOT follow redirects so we can capture the auth cookie
 	jarClient := &http.Client{
-		Timeout: 30 * time.Second,
-		Jar:     cookieJar,
+		Timeout:   30 * time.Second,
+		Jar:       cookieJar,
+		Transport: client.Transport,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			return http.ErrUseLastResponse // don't follow redirects
 		},
-	}
-	// Copy proxy settings from the main client
-	if t, ok := client.Transport.(*http.Transport); ok {
-		jarClient.Transport = t
 	}
 
 	req, err := http.NewRequest("POST", loginURL, strings.NewReader(form.Encode()))
@@ -101,7 +137,7 @@ func Login(cfg Config) error {
 
 	resp, err := jarClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("login: %w", err)
+		return fmt.Errorf("login: %w", sanitizeError(err))
 	}
 	defer resp.Body.Close()
 
@@ -193,18 +229,18 @@ type channel struct {
 }
 
 type item struct {
-	Title       string    `xml:"title"`
-	Link        string    `xml:"link"`
-	Comments    string    `xml:"comments"`
-	GUID        string    `xml:"guid"`
-	MagnetURI   string    `xml:"magnetURI"`
-	Size        string    `xml:"size"`
-	Seeders     string    `xml:"seeders"`
-	Peers       string    `xml:"peers"`
-	Tracker     trackerEl `xml:"jackettindexer"`
-	Category    string    `xml:"category"`
-	PubDate     string    `xml:"pubDate"`
-	Enclosure   enclosure `xml:"enclosure"`
+	Title        string        `xml:"title"`
+	Link         string        `xml:"link"`
+	Comments     string        `xml:"comments"`
+	GUID         string        `xml:"guid"`
+	MagnetURI    string        `xml:"magnetURI"`
+	Size         string        `xml:"size"`
+	Seeders      string        `xml:"seeders"`
+	Peers        string        `xml:"peers"`
+	Tracker      trackerEl     `xml:"jackettindexer"`
+	Category     string        `xml:"category"`
+	PubDate      string        `xml:"pubDate"`
+	Enclosure    enclosure     `xml:"enclosure"`
 	TorznabAttrs []torznabAttr `xml:"http://torznab.com/schemas/2015/feed attr"`
 }
 
@@ -284,6 +320,9 @@ func checkTorznabBody(body []byte) error {
 // A reachable-but-unauthorised instance answers 200 just like a healthy one, so
 // the response body is validated rather than only the status code.
 func Test(cfg Config) error {
+	if err := netguard.ValidateHTTPURL(cfg.URL); err != nil {
+		return err
+	}
 	u, err := url.Parse(strings.TrimRight(cfg.URL, "/") + "/api/v2.0/indexers/all/results/torznab/api")
 	if err != nil {
 		return fmt.Errorf("invalid URL: %w", err)
@@ -295,7 +334,7 @@ func Test(cfg Config) error {
 
 	resp, err := client.Get(u.String())
 	if err != nil {
-		return fmt.Errorf("connection failed: %w", err)
+		return fmt.Errorf("connection failed: %w", sanitizeError(err))
 	}
 	defer resp.Body.Close()
 
@@ -347,6 +386,9 @@ type indexersXML struct {
 // document, so the body is validated rather than the status code alone;
 // otherwise a wrong key would silently look like "no indexers configured".
 func fetchIndexers(cfg Config, configuredOnly bool) ([]IndexerInfo, error) {
+	if err := netguard.ValidateHTTPURL(cfg.URL); err != nil {
+		return nil, err
+	}
 	u, err := url.Parse(strings.TrimRight(cfg.URL, "/") + "/api/v2.0/indexers/all/results/torznab/api")
 	if err != nil {
 		return nil, fmt.Errorf("invalid URL: %w", err)
@@ -369,7 +411,7 @@ func fetchIndexers(cfg Config, configuredOnly bool) ([]IndexerInfo, error) {
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("connection failed: %w", err)
+		return nil, fmt.Errorf("connection failed: %w", sanitizeError(err))
 	}
 	defer resp.Body.Close()
 
@@ -378,7 +420,7 @@ func fetchIndexers(cfg Config, configuredOnly bool) ([]IndexerInfo, error) {
 		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
 	}
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := readLimited(resp.Body, maxIndexerListBytes)
 	if err != nil {
 		return nil, fmt.Errorf("read response: %w", err)
 	}
@@ -452,6 +494,9 @@ func SearchIndexer(cfg Config, indexerID, query string, categories []int, offset
 }
 
 func searchTorznab(cfg Config, indexerPath, query string, categories []int, offset int) ([]Result, error) {
+	if err := netguard.ValidateHTTPURL(cfg.URL); err != nil {
+		return nil, err
+	}
 	u, err := url.Parse(strings.TrimRight(cfg.URL, "/") + "/api/v2.0/indexers/" + indexerPath + "/results/torznab/api")
 	if err != nil {
 		return nil, fmt.Errorf("jackett url: %w", err)
@@ -484,7 +529,7 @@ func searchTorznab(cfg Config, indexerPath, query string, categories []int, offs
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("jackett request: %w", err)
+		return nil, fmt.Errorf("jackett request: %w", sanitizeError(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -492,7 +537,7 @@ func searchTorznab(cfg Config, indexerPath, query string, categories []int, offs
 		return nil, fmt.Errorf("jackett HTTP %d: %s", resp.StatusCode, string(body))
 	}
 
-	data, err := io.ReadAll(resp.Body)
+	data, err := readLimited(resp.Body, maxSearchBytes)
 	if err != nil {
 		return nil, fmt.Errorf("jackett read: %w", err)
 	}
@@ -574,6 +619,9 @@ func searchTorznab(cfg Config, indexerPath, query string, categories []int, offs
 // "context deadline exceeded" after ~60s, even though the same POST completes in
 // about a second on its own.
 func AddIndexer(cfg Config, id string) error {
+	if err := netguard.ValidateHTTPURL(cfg.URL); err != nil {
+		return err
+	}
 	// Reuse an existing session when we already hold a valid cookie; logging in
 	// on every call doubles the round trips exactly when Jackett is busiest.
 	if !hasAuthCookie(cfg.URL) {
@@ -585,7 +633,7 @@ func AddIndexer(cfg Config, id string) error {
 	baseURL := strings.TrimRight(cfg.URL, "/")
 
 	// Step 1: GET default config
-	cfgURL, err := url.Parse(baseURL + "/api/v2.0/indexers/" + id + "/config")
+	cfgURL, err := url.Parse(baseURL + "/api/v2.0/indexers/" + url.PathEscape(id) + "/config")
 	if err != nil {
 		return fmt.Errorf("invalid URL: %w", err)
 	}
@@ -601,7 +649,7 @@ func AddIndexer(cfg Config, id string) error {
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return fmt.Errorf("get config: %w", err)
+		return fmt.Errorf("get config: %w", sanitizeError(err))
 	}
 	defer resp.Body.Close()
 
@@ -610,7 +658,7 @@ func AddIndexer(cfg Config, id string) error {
 		return fmt.Errorf("HTTP %d getting config: %s", resp.StatusCode, strings.TrimSpace(string(body)))
 	}
 
-	configJSON, err := io.ReadAll(resp.Body)
+	configJSON, err := readLimited(resp.Body, maxConfigBytes)
 	if err != nil {
 		return fmt.Errorf("read config: %w", err)
 	}
@@ -622,7 +670,7 @@ func AddIndexer(cfg Config, id string) error {
 
 	// Step 2: POST config to add the indexer. A fresh deadline: this is the step
 	// Jackett makes slow, and it must not inherit time already spent above.
-	postURL, err := url.Parse(baseURL + "/api/v2.0/indexers/" + id + "/config")
+	postURL, err := url.Parse(baseURL + "/api/v2.0/indexers/" + url.PathEscape(id) + "/config")
 	if err != nil {
 		return fmt.Errorf("invalid URL: %w", err)
 	}
@@ -639,12 +687,12 @@ func AddIndexer(cfg Config, id string) error {
 
 	postResp, err := client.Do(postReq)
 	if err != nil {
-		return fmt.Errorf("add indexer: %w", err)
+		return fmt.Errorf("add indexer: %w", sanitizeError(err))
 	}
 	defer postResp.Body.Close()
 
 	if postResp.StatusCode >= 400 {
-		body, _ := io.ReadAll(postResp.Body)
+		body, _ := readLimited(postResp.Body, maxConfigBytes)
 		msg := parseJackettError(body)
 		if msg == "" {
 			msg = strings.TrimSpace(string(body))
@@ -700,12 +748,15 @@ func parseJackettError(body []byte) string {
 // DeleteIndexer removes an indexer from Jackett.
 // Requires admin login cookie; calls Login automatically.
 func DeleteIndexer(cfg Config, id string) error {
+	if err := netguard.ValidateHTTPURL(cfg.URL); err != nil {
+		return err
+	}
 	if err := Login(cfg); err != nil {
 		return fmt.Errorf("login: %w", err)
 	}
 
 	baseURL := strings.TrimRight(cfg.URL, "/")
-	delURL, err := url.Parse(baseURL + "/api/v2.0/indexers/" + id)
+	delURL, err := url.Parse(baseURL + "/api/v2.0/indexers/" + url.PathEscape(id))
 	if err != nil {
 		return fmt.Errorf("invalid URL: %w", err)
 	}
@@ -720,12 +771,12 @@ func DeleteIndexer(cfg Config, id string) error {
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return fmt.Errorf("delete indexer: %w", err)
+		return fmt.Errorf("delete indexer: %w", sanitizeError(err))
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode >= 400 {
-		body, _ := io.ReadAll(resp.Body)
+		body, _ := readLimited(resp.Body, maxConfigBytes)
 		msg := parseJackettError(body)
 		if msg == "" {
 			msg = strings.TrimSpace(string(body))

@@ -4,6 +4,7 @@ import (
 	"log"
 	urlPkg "net/url"
 	"strings"
+	"time"
 
 	"github.com/dlclark/regexp2"
 
@@ -54,16 +55,20 @@ func getSite(url string) MagnetSite {
 func GetFeed(url string) *gofeed.Feed {
 	res, err := request.Get(url, nil)
 	if err != nil {
-		log.Printf("[error] get rss from %s error: %s\n", url, err)
+		log.Printf("[error] get rss from %s error: %s\n", request.RedactURL(url), err)
 		return nil
 	}
-	feed, err := gofeed.NewParser().ParseString(res)
+	feed, err := feedParser.ParseString(res)
 	if err != nil {
 		log.Printf("[error] parse rss error: %s\n", err)
 		return nil
 	}
 	return feed
 }
+
+// feedParser is reused across fetches; gofeed's parser keeps no per-call state
+// in ParseString, and allocating a parser for every poll was measurable churn.
+var feedParser = gofeed.NewParser()
 
 func GetMagnetItemList(config *RssConfig) []MagnetItem {
 	site := getSite(config.Url)
@@ -77,7 +82,15 @@ func GetMagnetItemList(config *RssConfig) []MagnetItem {
 	var itemList []MagnetItem
 	var re *regexp2.Regexp
 	if strings.HasPrefix(config.Filter, "/") && strings.HasSuffix(config.Filter, "/") {
-		re = regexp2.MustCompile(config.Filter[1:len(config.Filter)-1], 0)
+		compiled, err := regexp2.Compile(config.Filter[1:len(config.Filter)-1], 0)
+		if err != nil {
+			log.Printf("[error] invalid filter regex %q: %v", config.Filter, err)
+			return nil
+		}
+		// Bound backtracking so a pathological expression cannot occupy a
+		// worker forever.
+		compiled.MatchTimeout = 2 * time.Second
+		re = compiled
 	}
 	for _, item := range feed.Items {
 		flag := true

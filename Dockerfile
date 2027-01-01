@@ -1,5 +1,5 @@
 # Stage 1: Build
-FROM golang:1.25-alpine AS builder
+FROM golang:1.26-alpine AS builder
 
 RUN apk add --no-cache gcc musl-dev sqlite-dev
 
@@ -13,7 +13,9 @@ RUN CGO_ENABLED=1 go build -ldflags="-s -w" -o pan-fetcher .
 # Stage 2: Runtime
 FROM alpine:3.21
 
-RUN apk add --no-cache ca-certificates tzdata sqlite-libs curl
+RUN apk add --no-cache ca-certificates tzdata sqlite-libs curl su-exec \
+    && addgroup -g 1000 -S app \
+    && adduser -u 1000 -G app -S -D app
 
 ENV TZ=Asia/Shanghai
 # Only relevant when Jackett is installed from the web UI rather than run as a
@@ -23,9 +25,15 @@ ENV JACKETT_MUSL=1
 
 WORKDIR /app
 COPY --from=builder /build/pan-fetcher .
+COPY --from=builder /build/scripts/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 
-# Default config — override via volume mount for production
-RUN echo '[server]\nport = 8115' > /app/config.toml
+# Default config — override via volume mount for production. The container
+# listens on all interfaces; publish the port to loopback only (compose does)
+# unless the panel must be reachable from the LAN.
+RUN printf '[server]\nport = 8115\ndomain = "0.0.0.0"\n' > /app/config.toml \
+    && chmod +x /usr/local/bin/docker-entrypoint.sh \
+    && mkdir -p /app/data \
+    && chown -R app:app /app
 
 VOLUME ["/app/data"]
 EXPOSE 8115
@@ -33,4 +41,5 @@ EXPOSE 8115
 HEALTHCHECK --interval=30s --timeout=5s --retries=3 \
   CMD curl -fs http://localhost:8115/ || exit 1
 
-ENTRYPOINT ["./pan-fetcher", "server", "--port", "8115"]
+# The entrypoint drops privileges to the app user before exec'ing the server.
+ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh", "./pan-fetcher", "server", "--port", "8115", "--domain", "0.0.0.0"]

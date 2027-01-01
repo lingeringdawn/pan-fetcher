@@ -11,6 +11,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/lingeringdawn/pan-fetcher/internal/netguard"
 )
 
 // Signature headers. A receiver verifies the request with the shared secret and
@@ -118,7 +120,7 @@ func NewWebhookChannel(cfg WebhookConfig) *WebhookChannel {
 		secret:  cfg.Secret,
 		events:  parseEventTypes(cfg.Events),
 		enabled: cfg.Enabled,
-		client:  &http.Client{Timeout: 15 * time.Second},
+		client:  &http.Client{Timeout: 15 * time.Second, Transport: netguard.GuardedTransport(nil)},
 	}
 }
 
@@ -197,7 +199,7 @@ func (w *WebhookChannel) post(ev Event, body []byte) (retry bool, err error) {
 
 	resp, err := w.client.Do(req)
 	if err != nil {
-		return true, fmt.Errorf("webhook %s: 请求失败: %w", w.Name(), err)
+		return true, fmt.Errorf("webhook %s: 请求失败: %w", w.Name(), RedactError(err))
 	}
 	defer resp.Body.Close()
 
@@ -242,6 +244,7 @@ func TestWebhookChannel(cfg WebhookConfig) error {
 	log.Printf("[notify] webhook test ok: %s", redactURL(ch.url))
 	return nil
 }
+
 // redactURL hides the path and query of a webhook URL for logging.
 //
 // Webhook URLs commonly embed a secret token in the path (that is how Slack,

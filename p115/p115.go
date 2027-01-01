@@ -227,7 +227,12 @@ func (ag *Agent) addCloudTasks(magnetItems []rsssite.MagnetItem, config *rsssite
 func (ag *Agent) AddRssUrlTask(url string) {
 	config := rsssite.GetRssConfigByURL(url)
 	if config == nil {
-		pwd := func() string { if d, err := os.Getwd(); err == nil { return d }; return "" }()
+		pwd := func() string {
+			if d, err := os.Getwd(); err == nil {
+				return d
+			}
+			return ""
+		}()
 		log.Printf("config not found: %s for url: %s\n", pwd, url)
 		return
 	}
@@ -254,6 +259,7 @@ func (ag *Agent) ProcessRssWithSubscriptions(rssURL string) {
 		log.Printf("[subscribe] failed to list subscriptions: %v", err)
 		return
 	}
+	engine.SetSubscriptions(subs)
 
 	enabledCount := 0
 	for _, s := range subs {
@@ -266,7 +272,7 @@ func (ag *Agent) ProcessRssWithSubscriptions(rssURL string) {
 		return
 	}
 
-	log.Printf("[subscribe] processing %s (%d items, %d subscriptions)", rssURL, len(feed.Items), enabledCount)
+	log.Printf("[subscribe] processing %s (%d items, %d subscriptions)", request.RedactURL(rssURL), len(feed.Items), enabledCount)
 
 	for _, item := range feed.Items {
 		title := item.Title
@@ -329,7 +335,12 @@ func (ag *Agent) ProcessRssWithSubscriptions(rssURL string) {
 func (ag *Agent) ExecuteAllRssTask() {
 	rssDict := rsssite.ReadRssConfigDict()
 	if rssDict == nil {
-		pwd := func() string { if d, err := os.Getwd(); err == nil { return d }; return "" }()
+		pwd := func() string {
+			if d, err := os.Getwd(); err == nil {
+				return d
+			}
+			return ""
+		}()
 		log.Printf("rss config not found: %s\n", pwd)
 		return
 	}
@@ -709,8 +720,8 @@ func (ag *Agent) ProcessRSSFeed(rssURL, cid, savepath, subKey string) ([]string,
 	}
 	feed := rsssite.GetFeed(rssURL)
 	if feed == nil {
-		log.Printf("[feed] failed to fetch RSS: %s", rssURL)
-		return nil, fmt.Errorf("fetch RSS failed: %s", rssURL)
+		log.Printf("[feed] failed to fetch RSS: %s", request.RedactURL(rssURL))
+		return nil, fmt.Errorf("fetch RSS failed: %s", request.RedactURL(rssURL))
 	}
 
 	log.Printf("[feed] processing subKey=%q, items=%d, keyword=%q", subKey, len(feed.Items), keyword)
@@ -792,15 +803,15 @@ func (ag *Agent) ProcessRSSFeed(rssURL, cid, savepath, subKey string) ([]string,
 		switch {
 		case skippedKeyword > 0 && dedupSkipped > 0:
 			log.Printf("[feed] no new items for keyword=%q in %s: %d filtered by keyword, %d already cached",
-				kwLabel, rssURL, skippedKeyword, dedupSkipped)
+				kwLabel, request.RedactURL(rssURL), skippedKeyword, dedupSkipped)
 		case skippedKeyword > 0:
 			log.Printf("[feed] no items matched keyword=%q in %s (%d filtered)",
-				kwLabel, rssURL, skippedKeyword)
+				kwLabel, request.RedactURL(rssURL), skippedKeyword)
 		case dedupSkipped > 0:
 			log.Printf("[feed] all %d items already cached for keyword=%q in %s",
-				dedupSkipped, kwLabel, rssURL)
+				dedupSkipped, kwLabel, request.RedactURL(rssURL))
 		default:
-			log.Printf("[feed] no items found in %s", rssURL)
+			log.Printf("[feed] no items found in %s", request.RedactURL(rssURL))
 		}
 		// Nothing new is not automatically a failure — but a torrent that would
 		// not resolve is, and reporting it lets the scheduler back off and retry

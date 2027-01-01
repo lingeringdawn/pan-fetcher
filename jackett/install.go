@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"compress/gzip"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -18,6 +19,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/lingeringdawn/pan-fetcher/internal/netguard"
 )
 
 // releaseAPI is the GitHub endpoint used to resolve the latest Jackett build.
@@ -100,48 +103,85 @@ func executableName() string {
 }
 
 // releaseAsset is the subset of the GitHub release payload that is needed.
-type releaseAsset struct {
-	TagName string `json:"tag_name"`
-	Assets  []struct {
-		Name string `json:"name"`
-		URL  string `json:"browser_download_url"`
-		Size int64  `json:"size"`
-	} `json:"assets"`
+type releaseAssetItem struct {
+	Name   string `json:"name"`
+	URL    string `json:"browser_download_url"`
+	Size   int64  `json:"size"`
+	Digest string `json:"digest"`
 }
 
-// fetchLatestRelease resolves the download URL for the current platform.
-func fetchLatestRelease(ctx context.Context, client *http.Client) (tag, url string, err error) {
+type releaseAsset struct {
+	TagName string             `json:"tag_name"`
+	Assets  []releaseAssetItem `json:"assets"`
+}
+
+// fetchLatestRelease resolves the download URL and expected SHA-256 digest for
+// the current platform. A release without a verifiable digest is refused: the
+// installer executes the downloaded binary, so an unauthenticated download is
+// not acceptable.
+func fetchLatestRelease(ctx context.Context, client *http.Client) (tag, url, sha256Hex string, err error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, releaseAPI, nil)
 	if err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("User-Agent", "pan-fetcher")
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", "", fmt.Errorf("查询 Jackett 版本失败: %w", err)
+		return "", "", "", fmt.Errorf("查询 Jackett 版本失败: %w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return "", "", fmt.Errorf("查询 Jackett 版本失败: HTTP %d", resp.StatusCode)
+		return "", "", "", fmt.Errorf("查询 Jackett 版本失败: HTTP %d", resp.StatusCode)
 	}
 
 	var rel releaseAsset
-	if err := json.NewDecoder(resp.Body).Decode(&rel); err != nil {
-		return "", "", fmt.Errorf("解析 Jackett 版本信息失败: %w", err)
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&rel); err != nil {
+		return "", "", "", fmt.Errorf("解析 Jackett 版本信息失败: %w", err)
 	}
 
 	want, err := assetNameForPlatform(runtime.GOARCH)
 	if err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
-	for _, a := range rel.Assets {
+	asset, sha, err := selectVerifiedAsset(ctx, client, rel.Assets, want)
+	if err != nil {
+		return "", "", "", err
+	}
+	return rel.TagName, asset.URL, sha, nil
+}
+
+// selectVerifiedAsset finds the named asset and its expected SHA-256 hex digest,
+// preferring the digest GitHub attaches to the asset and falling back to a
+// checksums.txt asset published alongside it.
+func selectVerifiedAsset(ctx context.Context, client *http.Client, assets []releaseAssetItem, want string) (releaseAssetItem, string, error) {
+	var chosen *releaseAssetItem
+	var checksumsURL string
+	for i := range assets {
+		a := &assets[i]
 		if a.Name == want {
-			return rel.TagName, a.URL, nil
+			chosen = a
+		}
+		if a.Name == "checksums.txt" || a.Name == "sha256sums.txt" {
+			checksumsURL = a.URL
 		}
 	}
-	return "", "", fmt.Errorf("未找到适配当前平台的 Jackett 安装包: %s", want)
+	if chosen == nil {
+		return releaseAssetItem{}, "", fmt.Errorf("未找到适配当前平台的安装包: %s", want)
+	}
+	if d := strings.TrimPrefix(strings.TrimSpace(chosen.Digest), "sha256:"); len(d) == 64 {
+		if _, err := hex.DecodeString(d); err == nil {
+			return *chosen, strings.ToLower(d), nil
+		}
+	}
+	if checksumsURL != "" {
+		sum, err := fetchSHAFromChecksums(ctx, client, checksumsURL, want)
+		if err == nil {
+			return *chosen, sum, nil
+		}
+	}
+	return releaseAssetItem{}, "", fmt.Errorf("Jackett 发布包 %s 缺少可验证的 SHA-256 摘要，已拒绝安装", want)
 }
 
 // Install downloads and extracts the latest Jackett release into dir.
@@ -192,7 +232,8 @@ func Install(ctx context.Context, dir string, force bool, logf func(string, ...i
 		env.DistroName, env.Arch, env.PackageManager)
 
 	client := &http.Client{Timeout: 0} // bounded by ctx
-	tag, url, err := fetchLatestRelease(ctx, client)
+	client.Transport = netguard.GuardedTransport(nil)
+	tag, url, wantSHA, err := fetchLatestRelease(ctx, client)
 	if err != nil {
 		return res, err
 	}
@@ -228,15 +269,23 @@ func Install(ctx context.Context, dir string, force bool, logf func(string, ...i
 		return res, fmt.Errorf("下载 Jackett 失败: HTTP %d", resp.StatusCode)
 	}
 
-	written, err := io.Copy(tmp, resp.Body)
+	written, err := io.Copy(tmp, io.LimitReader(resp.Body, maxArchiveBytes+1))
 	if err != nil {
 		tmp.Close()
 		return res, fmt.Errorf("下载 Jackett 中断: %w", err)
+	}
+	if written > maxArchiveBytes {
+		tmp.Close()
+		return res, fmt.Errorf("Jackett 安装包超过大小上限（%d MB）", maxArchiveBytes>>20)
 	}
 	if err := tmp.Close(); err != nil {
 		return res, fmt.Errorf("写入安装包失败: %w", err)
 	}
 	logStep("已下载 %.1f MB", float64(written)/(1024*1024))
+	if err := verifyFileSHA256(tmpPath, wantSHA); err != nil {
+		return res, fmt.Errorf("Jackett 安装包校验失败: %w", err)
+	}
+	logStep("已校验 SHA-256: %s", wantSHA)
 
 	// Extract into a staging directory rather than straight over the live
 	// install. Two reasons:
@@ -402,7 +451,9 @@ func extractTarGz(archivePath, dir string) error {
 	}
 	defer gz.Close()
 
-	tr := tar.NewReader(gz)
+	// Bound total decompressed bytes as protection against archive bombs.
+	tr := tar.NewReader(io.LimitReader(gz, maxExtractedBytes))
+	var written int64
 	for {
 		hdr, err := tr.Next()
 		if err == io.EOF {
@@ -432,9 +483,19 @@ func extractTarGz(archivePath, dir string) error {
 			if err != nil {
 				return err
 			}
-			if _, err := io.Copy(out, tr); err != nil {
+			n, err := io.Copy(out, io.LimitReader(tr, maxFileBytes+1))
+			if err != nil {
 				out.Close()
 				return err
+			}
+			if n > maxFileBytes {
+				out.Close()
+				return fmt.Errorf("安装包内文件超过大小上限: %s", hdr.Name)
+			}
+			written += n
+			if written > maxExtractedBytes {
+				out.Close()
+				return fmt.Errorf("安装包解压后超过大小上限")
 			}
 			out.Close()
 		case tar.TypeSymlink:

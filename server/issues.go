@@ -7,7 +7,13 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/lingeringdawn/pan-fetcher/internal/atomicfile"
 )
+
+// observabilityFlushDelay batches the frequent health/issue updates produced by
+// a search into one disk write instead of rewriting the file per indexer.
+const observabilityFlushDelay = 400 * time.Millisecond
 
 // Severity values shown in the dashboard's runtime-issues panel.
 const (
@@ -54,13 +60,29 @@ type issueStore struct {
 	mu    sync.Mutex
 	path  string
 	items map[string]*runtimeIssue
+	// dirty marks in-memory changes not yet written; timer is the pending
+	// debounced flush. saveMu serialises writers so an older snapshot cannot
+	// overwrite a newer one.
+	dirty  bool
+	timer  *time.Timer
+	saveMu sync.Mutex
+	// generation increments on every in-memory change; lastWritten is the
+	// newest generation persisted. A delayed older flush therefore cannot
+	// overwrite a newer snapshot.
+	generation  uint64
+	lastWritten uint64
 }
 
 var runtimeIssues = &issueStore{items: make(map[string]*runtimeIssue)}
 
 func (st *issueStore) SetPath(p string) {
 	st.mu.Lock()
+	if st.timer != nil {
+		st.timer.Stop()
+		st.timer = nil
+	}
 	st.path = p
+	st.dirty = false
 	st.mu.Unlock()
 }
 
@@ -90,21 +112,50 @@ func (st *issueStore) Load() {
 	}
 }
 
-func (st *issueStore) saveLocked() {
-	if st.path == "" {
+func (st *issueStore) markDirtyLocked() {
+	st.dirty = true
+	st.generation++
+	if st.path == "" || st.timer != nil {
 		return
 	}
+	st.timer = time.AfterFunc(observabilityFlushDelay, st.Flush)
+}
+
+// Flush writes pending changes now. It is called by the debounce timer, on
+// shutdown, and by tests that reload from disk immediately.
+func (st *issueStore) Flush() {
+	st.mu.Lock()
+	if st.timer != nil {
+		st.timer.Stop()
+		st.timer = nil
+	}
+	if !st.dirty || st.path == "" {
+		st.mu.Unlock()
+		return
+	}
+	st.dirty = false
+	gen := st.generation
+	path := st.path
 	list := make([]runtimeIssue, 0, len(st.items))
 	for _, it := range st.items {
 		list = append(list, *it)
+	}
+	st.mu.Unlock()
+
+	st.saveMu.Lock()
+	defer st.saveMu.Unlock()
+	if gen <= st.lastWritten {
+		return
 	}
 	data, err := json.MarshalIndent(list, "", "  ")
 	if err != nil {
 		return
 	}
-	if err := os.WriteFile(st.path, data, 0600); err != nil {
+	if err := atomicfile.WriteFile(path, data, 0600); err != nil {
 		log.Printf("[issues] 保存失败: %v", err)
+		return
 	}
+	st.lastWritten = gen
 }
 
 // Raise records a problem and returns true only when the entry is new.
@@ -123,14 +174,14 @@ func (st *issueStore) Raise(key, severity, kind, subject, detail string) bool {
 		it.Count++
 		it.LastSeen = now
 		it.Dismissed = false
-		st.saveLocked()
+		st.markDirtyLocked()
 		return false
 	}
 	st.items[key] = &runtimeIssue{
 		Key: key, Severity: severity, Kind: kind, Subject: subject, Detail: detail,
 		Count: 1, FirstSeen: now, LastSeen: now,
 	}
-	st.saveLocked()
+	st.markDirtyLocked()
 	return true
 }
 
@@ -142,7 +193,7 @@ func (st *issueStore) Resolve(key string) bool {
 		return false
 	}
 	delete(st.items, key)
-	st.saveLocked()
+	st.markDirtyLocked()
 	return true
 }
 
@@ -155,7 +206,7 @@ func (st *issueStore) Dismiss(key string) {
 	defer st.mu.Unlock()
 	if it, ok := st.items[key]; ok {
 		it.Dismissed = true
-		st.saveLocked()
+		st.markDirtyLocked()
 	}
 }
 
@@ -167,7 +218,7 @@ func (st *issueStore) Clear() {
 	for _, it := range st.items {
 		it.Dismissed = true
 	}
-	st.saveLocked()
+	st.markDirtyLocked()
 }
 
 // Reset truly empties the store. Used by tests; the UI uses Clear.

@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/lingeringdawn/pan-fetcher/internal/atomicfile"
 )
 
 // Router fans events out to registered channels.
@@ -187,11 +189,7 @@ func SaveWebhooks(path string, hooks []WebhookConfig) error {
 	if err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return atomicfile.WriteFile(path, data, 0o600)
 }
 
 // NewWebhookID returns a short random identifier for a new webhook.

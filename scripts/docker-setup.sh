@@ -27,6 +27,7 @@ if [ ! -f config.toml ]; then
   cat > config.toml << 'EOF'
 [server]
 port = 8115
+domain = "0.0.0.0"
 
 [notify]
 # wework_webhook = "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=xxx"

@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/lingeringdawn/pan-fetcher/internal/netguard"
 )
 
 // DefaultPort is the port Jackett listens on unless configured otherwise.
@@ -357,7 +359,8 @@ func probeJackett(base string) bool {
 	// an earlier version of this probe did exactly that and never detected a
 	// perfectly healthy instance.
 	client := &http.Client{
-		Timeout: 4 * time.Second,
+		Timeout:   4 * time.Second,
+		Transport: netguard.GuardedTransport(nil),
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},

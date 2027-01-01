@@ -1,7 +1,6 @@
 package jackett
 
 import (
-	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -91,7 +90,6 @@ func TestCheckTorznabBodyJSON(t *testing.T) {
 	}
 }
 
-
 // TestNewTransportPoolsConnections pins the tuned Jackett transport: searches fan
 // out to many indexers at once and the default two idle connections per host
 // forced repeated TCP/TLS handshakes between searches.
@@ -118,9 +116,13 @@ func TestSetProxyKeepsPooledTransport(t *testing.T) {
 		SetProxy("")
 	})
 	SetProxy("")
-	tr, ok := client.Transport.(*http.Transport)
-	if !ok || tr == nil {
-		t.Fatalf("Transport after clearing proxy = %T, want *http.Transport", client.Transport)
+	st, ok := client.Transport.(*switchTransport)
+	if !ok || st == nil {
+		t.Fatalf("Transport = %T, want *switchTransport", client.Transport)
+	}
+	tr := st.current()
+	if tr == nil {
+		t.Fatal("active transport is nil")
 	}
 	if tr.MaxIdleConnsPerHost != 32 || tr.MaxIdleConns != 100 {
 		t.Errorf("cleared-proxy transport lost pool tuning: idle/host=%d MaxIdleConns=%d", tr.MaxIdleConnsPerHost, tr.MaxIdleConns)
@@ -132,9 +134,9 @@ func TestSetProxyKeepsPooledTransport(t *testing.T) {
 	}
 
 	SetProxy("http://127.0.0.1:7890")
-	tr, ok = client.Transport.(*http.Transport)
-	if !ok || tr.Proxy == nil {
-		t.Fatalf("Transport after setting proxy = %T, want *http.Transport with a proxy function", client.Transport)
+	tr = st.current()
+	if tr == nil || tr.Proxy == nil {
+		t.Fatal("Transport after setting proxy has no proxy function")
 	}
 	if tr.MaxIdleConnsPerHost != 32 {
 		t.Errorf("proxied transport lost the pool tuning: MaxIdleConnsPerHost=%d", tr.MaxIdleConnsPerHost)
