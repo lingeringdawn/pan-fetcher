@@ -1034,9 +1034,19 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
         <button onclick="clearAllCache()" style="margin:0;padding:4px 12px;font-size:12px;background:#6b7280;">{{index .T "clear_all_cache"}}</button>
       </div>
       <table class="tbl">
-        <thead><tr><th>{{index .T "name"}}</th><th>{{index .T "indexer_label"}}</th><th>{{index .T "sub_status"}}</th><th>{{index .T "cache"}}</th><th></th></tr></thead>
+        <thead><tr>
+          <th>{{index .T "sub_id_label"}}</th>
+          <th>{{index .T "name"}}</th>
+          <th>{{index .T "indexer_label"}}</th>
+          <th>{{index .T "sub_status"}}</th>
+          <th>{{index .T "cache"}}</th>
+          <th>{{index .T "sub_created_label"}}</th>
+          <th title="{{index .T "sub_updated_hint"}}">{{index .T "sub_updated_label"}}</th>
+          <th></th>
+        </tr></thead>
         <tbody>
         {{range .RssSubs}}<tr>
+          <td style="font-size:12px;color:var(--muted);white-space:nowrap;">#{{.ID}}</td>
           <td>
             <strong>{{.Name}}</strong><br><small class="muted">{{.Site}}</small>
           </td>
@@ -1044,26 +1054,30 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
           <td>
             <form action="/subs" method="post" style="display:inline;">
               <input type="hidden" name="action" value="toggle">
+              <input type="hidden" name="id" value="{{.ID}}">
               <input type="hidden" name="site" value="{{.Site}}">
               <input type="hidden" name="name" value="{{.Name}}">
               <button type="submit" style="padding:2px 8px;font-size:11px;margin:0;{{if .Enabled}}background:var(--accent-2);{{else}}background:var(--danger);{{end}}">{{if .Enabled}}{{index $.T "enabled"}}{{else}}{{index $.T "disabled"}}{{end}}</button>
             </form>
           </td>
           <td>
-            {{if gt .CacheCount 0}}<span style="cursor:pointer;user-select:none;font-size:12px;" onclick="toggleSubCache('{{.Name}}',this)">{{ico "play"}}</span>{{end}}
+            {{if gt .CacheCount 0}}<span style="cursor:pointer;user-select:none;font-size:12px;" data-sub-key="{{.DedupKey}}" onclick="toggleSubCache('{{.ID}}',this)">{{ico "play"}}</span>{{end}}
             <span style="font-size:12px;color:var(--muted);">{{.CacheCount}} {{index $.T "items"}}</span>
             {{if gt .CacheCount 0}}
             <form action="/dedup/clear" method="post" style="display:inline;">
-              <input type="hidden" name="sub" value="{{.Name}}">
+              <input type="hidden" name="sub" value="{{.DedupKey}}">
               <button type="submit" style="padding:1px 6px;font-size:10px;margin:0;background:var(--danger);" onclick="submitConfirm(this.form,'{{index $.T "confirm_clear_cache_msg"}}')">{{index $.T "clear"}}</button>
             </form>
             {{end}}
           </td>
+          <td style="font-size:12px;color:var(--muted);white-space:nowrap;">{{.CreatedAt}}</td>
+          <td style="font-size:12px;color:var(--muted);white-space:nowrap;" title="{{index $.T "sub_updated_hint"}}">{{.LastRunAt}}</td>
           <td style="white-space:nowrap;">
-            <button onclick="runSub(this,'{{.URL}}','{{.Cid}}','{{.SavePath}}','{{.Filter}}','{{.Name}}')" style="padding:2px 6px;font-size:11px;margin:0;background:var(--accent);" title="立即执行">{{ico "play"}}</button>
+            <button data-sub-id="{{.ID}}" onclick="runSub(this)" style="padding:2px 6px;font-size:11px;margin:0;background:var(--accent);" title="{{index $.T "sub_run"}}">{{ico "play"}}</button>
             <button onclick="editSubInline(this)" style="padding:2px 6px;font-size:11px;margin:0;">{{ico "edit"}}</button>
             <form action="/subs" method="post" style="display:inline;">
               <input type="hidden" name="action" value="delete">
+              <input type="hidden" name="id" value="{{.ID}}">
               <input type="hidden" name="site" value="{{.Site}}">
               <input type="hidden" name="name" value="{{.Name}}">
               <button type="submit" style="background:var(--danger);padding:2px 8px;font-size:11px;margin:0;" onclick="submitConfirm(this.form,'{{index $.T "confirm_delete_sub"}}')">{{ico "close"}}</button>
@@ -1071,11 +1085,12 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
           </td>
         </tr>
         <tr class="edit-row" style="display:none;">
-          <td colspan="5" style="padding:0;">
+          <td colspan="8" style="padding:0;">
             <div style="padding:14px;background:#f8fafc;border:1px solid var(--line);border-radius:10px;margin:8px 0;">
               <h3 style="margin:0 0 10px;">{{index $.T "edit_sub"}}</h3>
               <form action="/subs" method="post">
                 <input type="hidden" name="action" value="edit">
+                <input type="hidden" name="id" value="{{.ID}}">
                 <input type="hidden" name="site" value="{{.Site}}">
                 <input type="hidden" name="name" value="{{.Name}}">
                 <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;">
@@ -1089,8 +1104,8 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
             </div>
           </td>
         </tr>
-        <tr id="cache-{{.Name}}" style="display:none;"><td colspan="5" style="padding:0;">
-          <div style="padding:4px 8px;background:#f8fafc;max-height:300px;overflow-y:auto;" id="cache-list-{{.Name}}">{{index $.T "loading"}}</div>
+        <tr id="cache-{{.ID}}" style="display:none;"><td colspan="8" style="padding:0;">
+          <div style="padding:4px 8px;background:#f8fafc;max-height:300px;overflow-y:auto;" id="cache-list-{{.ID}}">{{index $.T "loading"}}</div>
         </td></tr>
         {{end}}
         </tbody>
@@ -1121,12 +1136,13 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
         function closeAllEditRows(){
           document.querySelectorAll('.edit-row').forEach(function(r){r.style.display='none';});
         }
-        async function runSub(btn,url,cid,savepath,filter,subName){
+        async function runSub(btn){
+          var subId=btn.getAttribute('data-sub-id')||'';
           btn.textContent='…'; btn.disabled=true;
           try{
             var r=await fetch('/subs/run',{method:'POST',
               headers:{'Content-Type':'application/x-www-form-urlencoded','X-Requested-With':'XMLHttpRequest'},
-              body:new URLSearchParams({rss_url:url,cid:cid,savepath:savepath,filter:filter,sub_name:subName})});
+              body:new URLSearchParams({sub_id:subId})});
             var j=await r.json();
             if(j.ok){
               // Show message in topbar
@@ -1141,13 +1157,14 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
         btn.innerHTML=ICO('play'); btn.disabled=false;
         }
         var subCacheData={};
-        async function toggleSubCache(subKey,el){
-          var row=document.getElementById('cache-'+subKey);
+        async function toggleSubCache(rowId,el){
+          var subKey=el.getAttribute('data-sub-key')||'';
+          var row=document.getElementById('cache-'+rowId);
           if(row.style.display==='none'){
             row.style.display='table-row';
             el.textContent='▼ ';
             if(subCacheData[subKey]){
-              document.getElementById('cache-list-'+subKey).innerHTML=subCacheData[subKey];
+              document.getElementById('cache-list-'+rowId).innerHTML=subCacheData[subKey];
               return;
             }
             try{
@@ -1168,9 +1185,9 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
               html+='</table>';
               if(cnt===0)html='{{index $.T "no_records"}}';
               subCacheData[subKey]=html;
-              document.getElementById('cache-list-'+subKey).innerHTML=html;
+              document.getElementById('cache-list-'+rowId).innerHTML=html;
             }catch(e){
-              document.getElementById('cache-list-'+subKey).innerHTML='{{index .T "load_failed"}}'+escHTML(e.message);
+              document.getElementById('cache-list-'+rowId).innerHTML='{{index .T "load_failed"}}'+escHTML(e.message);
             }
           }else{
             row.style.display='none';

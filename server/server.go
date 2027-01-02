@@ -25,6 +25,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -498,6 +499,45 @@ func (d *dedupCache) RemoveSub(subKey string) {
 	}
 	delete(d.subs, subKey)
 	delete(d.subNames, subKey)
+}
+
+// CopySub copies an existing dedup bucket to a new key when the destination has
+// no data yet. It is used when a legacy subscription with a name-based key is
+// split into independent subscriptions: both keep the already-seen releases,
+// then accumulate new ones separately. The source bucket is left untouched.
+func (d *dedupCache) CopySub(from, to string) {
+	if from == "" || to == "" || from == to {
+		return
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if len(d.subs[to]) > 0 || len(d.subNames[to]) > 0 {
+		return
+	}
+	src := d.subs[from]
+	if len(src) == 0 {
+		return
+	}
+	if d.subs == nil {
+		d.subs = make(map[string]map[string]bool)
+	}
+	copied := make(map[string]bool, len(src))
+	for h := range src {
+		copied[h] = true
+	}
+	d.subs[to] = copied
+	d.totalEntries += len(copied)
+	if names := d.subNames[from]; len(names) > 0 {
+		if d.subNames == nil {
+			d.subNames = make(map[string]map[string]string)
+		}
+		nameCopy := make(map[string]string, len(names))
+		for h, name := range names {
+			nameCopy[h] = name
+		}
+		d.subNames[to] = nameCopy
+	}
+	d.scheduleSaveLocked()
 }
 
 // SubKeys returns all subscription keys in the dedup cache.
@@ -1789,9 +1829,10 @@ var (
 // hashes; two concurrent runs would both pass that check and submit the same
 // releases twice.
 func (s *Server) runSubscription(subKey, feedURL, cid, savepath, filter string) (int, error) {
+	displayName := s.subscriptionLabelForKey(subKey)
 	if s.agent() == nil {
 		err := errors.New("115 未登录")
-		s.recordSubscriptionFailure(subKey, err)
+		s.recordSubscriptionFailure(subKey, displayName, err)
 		return 0, err
 	}
 
@@ -1807,6 +1848,10 @@ func (s *Server) runSubscription(subKey, feedURL, cid, savepath, filter string) 
 		delete(subsRunning, subKey)
 		subsRunMu.Unlock()
 	}()
+	// The management list shows the latest execution time. Record it when the
+	// run actually starts; quick-grab calls with a URL key match no stored
+	// subscription and are ignored.
+	s.touchRssSubLastRun(subKey, time.Now())
 
 	// Relative URLs point at our own RSS endpoint.
 	if strings.HasPrefix(feedURL, "/") {
@@ -1826,17 +1871,17 @@ func (s *Server) runSubscription(subKey, feedURL, cid, savepath, filter string) 
 		newItems = 0
 	}
 	if newItems > 0 {
-		notify.RecordItems(subKey, names)
-		notify.DispatchEvent(notify.RSSFoundEvent(subKey, newItems, names), true)
+		notify.RecordItems(displayName, names)
+		notify.DispatchEvent(notify.RSSFoundEvent(displayName, newItems, names), true)
 	}
 	if err != nil {
-		s.recordSubscriptionFailure(subKey, err)
+		s.recordSubscriptionFailure(subKey, displayName, err)
 		return newItems, err
 	}
 	// Recovered: an issue existed before this run, so the transition was
 	// failure → success and subscribers are told once.
 	if runtimeIssues.Resolve("sub:" + subKey) {
-		notify.DispatchEvent(notify.SubRecoveredEvent(subKey), true)
+		notify.DispatchEvent(notify.SubRecoveredEvent(displayName), true)
 	}
 	if newItems > 0 {
 		// A successful submission proves the 115 session is usable again.
@@ -1845,18 +1890,37 @@ func (s *Server) runSubscription(subKey, feedURL, cid, savepath, filter string) 
 	return newItems, nil
 }
 
+// subscriptionLabelForKey resolves the friendly "name (#id)" label for a stored
+// subscription. Keys that do not belong to rss.json (quick-grab URLs and tests
+// calling runSubscription directly) keep the key itself as their label.
+func (s *Server) subscriptionLabelForKey(subKey string) string {
+	if subKey == "" {
+		return ""
+	}
+	if feeds, err := s.readRssFeedsErr(); err == nil {
+		for _, entries := range feeds {
+			for _, e := range entries {
+				if e.runKey() == subKey {
+					return e.displayLabel()
+				}
+			}
+		}
+	}
+	return subKey
+}
+
 // recordSubscriptionFailure records a failed subscription run.
 //
 // The notification is sent only on the transition into failure: Raise returns
 // true for a new entry only, so the 5/10/20/40-minute retries of the same
 // failure do not turn into a stream of messages. The matching recovery event is
 // sent from runSubscription when the entry is resolved by a later success.
-func (s *Server) recordSubscriptionFailure(subKey string, err error) {
+func (s *Server) recordSubscriptionFailure(subKey, displayName string, err error) {
 	if err == nil {
 		return
 	}
-	if runtimeIssues.Raise("sub:"+subKey, IssueError, "sub", subKey, err.Error()) {
-		notify.DispatchEvent(notify.SubFailedEvent(subKey, err.Error()), true)
+	if runtimeIssues.Raise("sub:"+subKey, IssueError, "sub", displayName, err.Error()) {
+		notify.DispatchEvent(notify.SubFailedEvent(displayName, err.Error()), true)
 	}
 	if isP115AuthError(err) {
 		runtimeIssues.Raise("auth:115", IssueError, "auth", "", err.Error())
@@ -1906,7 +1970,7 @@ func (s *Server) autoRunSubscriptions() {
 		nextRun  time.Time
 		failures int
 	}
-	states := make(map[string]*subState)
+	states := make(map[int64]*subState)
 
 	for {
 		ws := s.loadWebSettings()
@@ -1928,23 +1992,25 @@ func (s *Server) autoRunSubscriptions() {
 
 		now := time.Now()
 		var due []rssFeedEntry
-		seen := make(map[string]bool)
+		seen := make(map[int64]bool)
 		for _, entries := range feeds {
 			for _, e := range entries {
 				if !e.Enabled {
 					continue
 				}
-				seen[e.Name] = true
+				// Ids, not names, identify scheduler state: two subscriptions may
+				// legitimately share a display name.
+				seen[e.ID] = true
 				if strings.TrimSpace(e.Cid) == "" {
 					// Without a target folder this can never run. Say so: the old
 					// code skipped it silently and still counted it as executed.
-					log.Printf("[auto-sub] 跳过 %q: 未设置保存目录（cid）", e.Name)
+					log.Printf("[auto-sub] 跳过 %q: 未设置保存目录（cid）", e.displayLabel())
 					continue
 				}
-				st := states[e.Name]
+				st := states[e.ID]
 				if st == nil {
 					st = &subState{}
-					states[e.Name] = st
+					states[e.ID] = st
 				}
 				if !now.Before(st.nextRun) {
 					due = append(due, e)
@@ -1952,9 +2018,9 @@ func (s *Server) autoRunSubscriptions() {
 			}
 		}
 		// Drop state for subscriptions that were deleted or disabled.
-		for name := range states {
-			if !seen[name] {
-				delete(states, name)
+		for id := range states {
+			if !seen[id] {
+				delete(states, id)
 			}
 		}
 
@@ -1963,17 +2029,17 @@ func (s *Server) autoRunSubscriptions() {
 			if i > 0 {
 				time.Sleep(subFeedGap)
 			}
-			log.Printf("[auto-sub] 执行: %s", e.Name)
-			newItems, err := s.runSubscription(e.Name, e.URL, e.Cid, e.SavePath, e.Filter)
+			log.Printf("[auto-sub] 执行: %s", e.displayLabel())
+			newItems, err := s.runSubscription(e.runKey(), e.URL, e.Cid, e.SavePath, e.Filter)
 
-			st := states[e.Name]
+			st := states[e.ID]
 			if st == nil {
 				continue
 			}
 			if errors.Is(err, errSubsAlreadyRunning) {
 				// Running elsewhere; leave the schedule alone so this pass counts
 				// as neither a success nor a failure.
-				log.Printf("[auto-sub] %s 正在被其他操作执行，本轮跳过", e.Name)
+				log.Printf("[auto-sub] %s 正在被其他操作执行，本轮跳过", e.displayLabel())
 				continue
 			}
 			if err != nil {
@@ -1982,14 +2048,14 @@ func (s *Server) autoRunSubscriptions() {
 				backoff := retryBackoff(st.failures)
 				st.nextRun = time.Now().Add(backoff)
 				log.Printf("[auto-sub] 失败 %s（连续第 %d 次）: %v；%s 后重试",
-					e.Name, st.failures, err, backoff)
+					e.displayLabel(), st.failures, err, backoff)
 				continue
 			}
 			ran++
 			st.failures = 0
 			st.nextRun = time.Now().Add(cycle)
 			if newItems > 0 {
-				log.Printf("[auto-sub] %s 新增 %d 条", e.Name, newItems)
+				log.Printf("[auto-sub] %s 新增 %d 条", e.displayLabel(), newItems)
 			}
 		}
 
@@ -5923,6 +5989,7 @@ type subRow struct {
 }
 
 type rssSubRow struct {
+	ID             int64
 	Site           string
 	Name           string
 	URL            string
@@ -5932,6 +5999,9 @@ type rssSubRow struct {
 	Enabled        bool
 	CacheCount     int
 	IndexerDisplay string
+	DedupKey       string
+	CreatedAt      string
+	LastRunAt      string
 }
 
 func (s *Server) handleSubscriptions(w http.ResponseWriter, r *http.Request) {
@@ -5956,16 +6026,17 @@ func (s *Server) handleSubsAction(w http.ResponseWriter, r *http.Request) {
 	action := r.FormValue("action")
 	site := r.FormValue("site")
 	name := r.FormValue("name")
+	id, _ := strconv.ParseInt(strings.TrimSpace(r.FormValue("id")), 10, 64)
 
 	if action == "toggle" {
-		s.toggleRssSub(site, name)
-		log.Printf("[subs] toggle %q on %s", name, site)
+		s.toggleRssSub(id, site, name)
+		log.Printf("[subs] toggle #%d %q on %s", id, name, site)
 		http.Redirect(w, r, "/subs", http.StatusSeeOther)
 		return
 	}
 	if action == "delete" {
-		s.deleteRssSub(site, name)
-		log.Printf("[subs] delete %q from %s", name, site)
+		s.deleteRssSub(id, site, name)
+		log.Printf("[subs] delete #%d %q from %s", id, name, site)
 		http.Redirect(w, r, "/subs", http.StatusSeeOther)
 		return
 	}
@@ -5973,8 +6044,8 @@ func (s *Server) handleSubsAction(w http.ResponseWriter, r *http.Request) {
 		cid := strings.TrimSpace(r.FormValue("cid"))
 		savepath := strings.TrimSpace(r.FormValue("savepath"))
 		filter := strings.TrimSpace(r.FormValue("filter"))
-		s.updateRssSub(site, name, cid, savepath, filter)
-		log.Printf("[subs] edit %q on %s (cid=%s, savepath=%q, filter=%q)", name, site, cid, savepath, filter)
+		s.updateRssSub(id, site, name, cid, savepath, filter)
+		log.Printf("[subs] edit #%d %q on %s (cid=%s, savepath=%q, filter=%q)", id, name, site, cid, savepath, filter)
 		http.Redirect(w, r, "/subs", http.StatusSeeOther)
 		return
 	}
@@ -5983,21 +6054,27 @@ func (s *Server) handleSubsAction(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) loadRssSubs() []rssSubRow {
 	feeds := s.readRssFeeds()
+	ws := s.loadWebSettings()
 	var rows []rssSubRow
 	for site, entries := range feeds {
 		for _, e := range entries {
 			rows = append(rows, rssSubRow{
+				ID:   e.ID,
 				Site: site, Name: e.Name, URL: e.URL,
 				// The keyword lives in the URL; fall back to the legacy field.
 				Filter:         effectiveFilter(e.URL, e.Filter),
 				Cid:            e.Cid,
 				SavePath:       e.SavePath,
 				Enabled:        e.Enabled,
-				CacheCount:     globalDedup.SubCount(e.Name),
+				CacheCount:     globalDedup.SubCount(e.runKey()),
 				IndexerDisplay: parseIndexerFromRSSURL(e.URL),
+				DedupKey:       e.runKey(),
+				CreatedAt:      formatSubscriptionTime(e.CreatedAt, ws.Timezone),
+				LastRunAt:      formatSubscriptionTime(e.LastRunAt, ws.Timezone),
 			})
 		}
 	}
+	sort.Slice(rows, func(i, j int) bool { return rows[i].ID < rows[j].ID })
 	return rows
 }
 
@@ -6025,17 +6102,16 @@ func parseIndexerFromRSSURL(rssURL string) string {
 // but an unreadable or corrupt one is a fault that should be logged as such
 // rather than reported as "no subscriptions".
 func (s *Server) readRssFeedsErr() (map[string][]rssFeedEntry, error) {
-	feeds := make(map[string][]rssFeedEntry)
-
-	data, err := os.ReadFile(rssJsonPath)
+	rssFeedsMu.Lock()
+	defer rssFeedsMu.Unlock()
+	feeds, changed, err := loadRssFeedsLocked()
 	if err != nil {
-		if os.IsNotExist(err) {
-			return feeds, nil // first run: nothing configured yet
-		}
-		return feeds, fmt.Errorf("read %s: %w", rssJsonPath, err)
+		return feeds, err
 	}
-	if err := json.Unmarshal(data, &feeds); err != nil {
-		return make(map[string][]rssFeedEntry), fmt.Errorf("parse %s: %w", rssJsonPath, err)
+	if changed {
+		if err := saveRssFeedsLocked(feeds); err != nil {
+			log.Printf("[subs] persist migrated subscriptions: %v", err)
+		}
 	}
 	return feeds, nil
 }
@@ -6049,39 +6125,63 @@ func (s *Server) readRssFeeds() map[string][]rssFeedEntry {
 }
 
 func (s *Server) writeRssFeeds(feeds map[string][]rssFeedEntry) {
-	data, _ := json.MarshalIndent(feeds, "", "  ")
-	_ = atomicfile.WriteFile(rssJsonPath, data, 0600)
+	rssFeedsMu.Lock()
+	defer rssFeedsMu.Unlock()
+	if err := saveRssFeedsLocked(feeds); err != nil {
+		log.Printf("[subs] save subscriptions: %v", err)
+	}
 }
 
-func (s *Server) toggleRssSub(site, name string) {
-	feeds := s.readRssFeeds()
-	entries := feeds[site]
-	for i, e := range entries {
-		if e.Name == name {
-			feeds[site][i].Enabled = !e.Enabled
-			break
+func (s *Server) toggleRssSub(id int64, site, name string) {
+	rssFeedsMu.Lock()
+	defer rssFeedsMu.Unlock()
+	feeds, changed, err := loadRssFeedsLocked()
+	if err != nil {
+		log.Printf("[subs] toggle: %v", err)
+		return
+	}
+	if targetSite, idx, ok := findRssSubEntry(feeds, id, site, name); ok {
+		feeds[targetSite][idx].Enabled = !feeds[targetSite][idx].Enabled
+		changed = true
+	}
+	if changed {
+		if err := saveRssFeedsLocked(feeds); err != nil {
+			log.Printf("[subs] toggle save: %v", err)
 		}
 	}
-	s.writeRssFeeds(feeds)
 }
 
-func (s *Server) deleteRssSub(site, name string) {
-	feeds := s.readRssFeeds()
-	entries := feeds[site]
-	filtered := entries[:0]
-	for _, e := range entries {
-		if e.Name != name {
-			filtered = append(filtered, e)
+func (s *Server) deleteRssSub(id int64, site, name string) {
+	rssFeedsMu.Lock()
+	feeds, changed, err := loadRssFeedsLocked()
+	if err != nil {
+		rssFeedsMu.Unlock()
+		log.Printf("[subs] delete: %v", err)
+		return
+	}
+	removedKey := ""
+	if targetSite, idx, ok := findRssSubEntry(feeds, id, site, name); ok {
+		removedKey = feeds[targetSite][idx].runKey()
+		entries := feeds[targetSite]
+		entries = append(entries[:idx], entries[idx+1:]...)
+		if len(entries) == 0 {
+			delete(feeds, targetSite)
+		} else {
+			feeds[targetSite] = entries
+		}
+		changed = true
+	}
+	if changed {
+		if err := saveRssFeedsLocked(feeds); err != nil {
+			log.Printf("[subs] delete save: %v", err)
 		}
 	}
-	if len(filtered) == 0 {
-		delete(feeds, site)
-	} else {
-		feeds[site] = filtered
+	rssFeedsMu.Unlock()
+	if removedKey != "" {
+		// Clean up only this subscription's dedup bucket, not every subscription
+		// that shares its display name.
+		globalDedup.ClearSub(removedKey)
 	}
-	s.writeRssFeeds(feeds)
-	// Also clean up dedup cache for this subscription
-	globalDedup.ClearSub(name)
 }
 
 // updateRssSub applies edits from the subscription edit form.
@@ -6096,19 +6196,27 @@ func (s *Server) deleteRssSub(site, name string) {
 // because that is where ProcessRSSFeed reads it from. Updating only the field
 // would leave the old keyword in the URL still winning, so the edit would
 // appear to save and then have no effect.
-func (s *Server) updateRssSub(site, name, cid, savepath, filter string) {
-	feeds := s.readRssFeeds()
-	entries := feeds[site]
-	for i, e := range entries {
-		if e.Name == name {
-			feeds[site][i].Cid = cid
-			feeds[site][i].SavePath = savepath
-			feeds[site][i].Filter = filter
-			feeds[site][i].URL = setURLKeyword(e.URL, filter)
-			break
+func (s *Server) updateRssSub(id int64, site, name, cid, savepath, filter string) {
+	rssFeedsMu.Lock()
+	defer rssFeedsMu.Unlock()
+	feeds, changed, err := loadRssFeedsLocked()
+	if err != nil {
+		log.Printf("[subs] edit: %v", err)
+		return
+	}
+	if targetSite, idx, ok := findRssSubEntry(feeds, id, site, name); ok {
+		e := &feeds[targetSite][idx]
+		e.Cid = cid
+		e.SavePath = savepath
+		e.Filter = filter
+		e.URL = setURLKeyword(e.URL, filter)
+		changed = true
+	}
+	if changed {
+		if err := saveRssFeedsLocked(feeds); err != nil {
+			log.Printf("[subs] edit save: %v", err)
 		}
 	}
-	s.writeRssFeeds(feeds)
 }
 
 func (s *Server) handleSubsRun(w http.ResponseWriter, r *http.Request) {
@@ -6124,7 +6232,48 @@ func (s *Server) handleSubsRun(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	rssURL := strings.TrimSpace(r.FormValue("rss_url"))
+	var (
+		rssURL   string
+		cid      string
+		savepath string
+		filter   string
+		subKey   string
+	)
+	if rawID := strings.TrimSpace(r.FormValue("sub_id")); rawID != "" {
+		id, err := strconv.ParseInt(rawID, 10, 64)
+		if err != nil || id <= 0 {
+			s.renderMsg(w, "", "err_sub_not_found")
+			return
+		}
+		feeds, err := s.readRssFeedsErr()
+		if err != nil {
+			s.renderResult(w, "", err.Error())
+			return
+		}
+		targetSite, idx, ok := findRssSubEntry(feeds, id, "", "")
+		if !ok {
+			s.renderMsg(w, "", "err_sub_not_found")
+			return
+		}
+		e := feeds[targetSite][idx]
+		// Resolve everything from the stored entry: the id is the identity, so
+		// two subscriptions with the same name can never run each other's feed.
+		rssURL = strings.TrimSpace(e.URL)
+		cid = strings.TrimSpace(e.Cid)
+		savepath = strings.TrimSpace(e.SavePath)
+		filter = effectiveFilter(e.URL, e.Filter)
+		subKey = e.runKey()
+	} else {
+		// Compatibility path for older pages/tests that do not send an id.
+		rssURL = strings.TrimSpace(r.FormValue("rss_url"))
+		cid = strings.TrimSpace(r.FormValue("cid"))
+		savepath = strings.TrimSpace(r.FormValue("savepath"))
+		filter = strings.TrimSpace(r.FormValue("filter"))
+		subKey = strings.TrimSpace(r.FormValue("sub_key"))
+		if subKey == "" {
+			subKey = strings.TrimSpace(r.FormValue("sub_name"))
+		}
+	}
 	if rssURL == "" {
 		s.renderMsg(w, "", "err_rss_empty")
 		return
@@ -6135,14 +6284,10 @@ func (s *Server) handleSubsRun(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	cid := strings.TrimSpace(r.FormValue("cid"))
-	savepath := strings.TrimSpace(r.FormValue("savepath"))
-	filter := strings.TrimSpace(r.FormValue("filter"))
 	// Resolve relative URLs to absolute for local RSS endpoints
 	if strings.HasPrefix(rssURL, "/") {
 		rssURL = fmt.Sprintf("http://127.0.0.1:%d%s", s.Port, rssURL)
 	}
-	subKey := strings.TrimSpace(r.FormValue("sub_name"))
 	if subKey == "" {
 		subKey = rssURL
 	}
@@ -6181,14 +6326,22 @@ func (s *Server) handleSubsToggleAll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	enabled := r.FormValue("enabled") == "1"
-	feeds := s.readRssFeeds()
-	for site, entries := range feeds {
-		for i := range entries {
-			entries[i].Enabled = enabled
+	rssFeedsMu.Lock()
+	feeds, _, err := loadRssFeedsLocked()
+	if err == nil {
+		for site, entries := range feeds {
+			for i := range entries {
+				entries[i].Enabled = enabled
+			}
+			feeds[site] = entries
 		}
-		feeds[site] = entries
+		if err := saveRssFeedsLocked(feeds); err != nil {
+			log.Printf("[subs] toggle all save: %v", err)
+		}
+	} else {
+		log.Printf("[subs] toggle all: %v", err)
 	}
-	s.writeRssFeeds(feeds)
+	rssFeedsMu.Unlock()
 	lang := s.langFromAgent()
 	msg := tr(lang, "disable_all")
 	if enabled {
