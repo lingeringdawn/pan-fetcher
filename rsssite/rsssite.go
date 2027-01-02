@@ -1,6 +1,7 @@
 package rsssite
 
 import (
+	"bytes"
 	"log"
 	urlPkg "net/url"
 	"strings"
@@ -53,12 +54,14 @@ func getSite(url string) MagnetSite {
 }
 
 func GetFeed(url string) *gofeed.Feed {
-	res, err := request.Get(url, nil)
+	// Parse straight from bytes; request.Get would convert the whole body to a
+	// string (another full copy) only for gofeed to wrap it in a strings.Reader.
+	res, err := request.GetByte(url, nil)
 	if err != nil {
 		log.Printf("[error] get rss from %s error: %s\n", request.RedactURL(url), err)
 		return nil
 	}
-	feed, err := feedParser.ParseString(res)
+	feed, err := feedParser.Parse(bytes.NewReader(res))
 	if err != nil {
 		log.Printf("[error] parse rss error: %s\n", err)
 		return nil

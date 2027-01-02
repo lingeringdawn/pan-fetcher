@@ -51,6 +51,7 @@ func TestDedupImplementsTorrentHashCache(t *testing.T) {
 	}
 
 	// Test 4: Persistence
+	dc.Flush()
 	if _, err := os.Stat(tmpFile); err != nil {
 		t.Errorf("expected cache file to exist after save: %v", err)
 	}

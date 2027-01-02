@@ -15,6 +15,15 @@ gh workflow run release.yml -f promote=vX.Y.Z
 
 预览版不参与 `/releases/latest`，因此面板的检查更新与无人值守的 `docker pull` 都不会拿到未验证的构建。
 
+## v2.0.51
+
+### 性能优化
+- **搜索分面扫描**：`collectSearchFacets` 改用按 rune 的括号扫描器替代 regexp submatches，标签/字幕组仍保持原有规则；500 条结果基准由 1.86 ms / 628 KB / 13,740 allocs 降至 0.64 ms / 36 KB / 2,738 allocs。
+- **Jackett Torznab 解析**：新增流式 `RawToken` 解析器，省去整包 `ReadAll`、反射与命名空间解析；60 条 RSS 解析基准由 0.442 ms / 247.8 KB 降至 0.268 ms / 142.6 KB，分配减少 42%。
+- **搜索载荷与结果整理**：payload JSON 使用复用缓冲 + `json.Encoder`（去掉冗余转义扫描）；去重键改为结构体 map key；Jackett 日期只解析一次；`formatSize` 改用 `strconv`；RSS 获取从 bytes 直接解析，省去整包字符串复制。
+- **去重缓存落盘**：`SetTorrentHash`/`SetTorrentError` 改为 400 ms 去抖写盘，`Save()`、`Flush()` 和 `Server.Shutdown()` 会刷写；magnet 解析移出缓存锁。
+- **基准与回归**：新增流式 Torznab 解析等价性/错误/大小上限/读错误测试、分面扫描与正则实现的等价性测试，以及 payload 编码、Torznab 解析基准；Linux 上全量测试与 `-race` 通过。详见 `docs/performance-review.md` 第 5 节。
+
 ## v2.0.50
 
 ### 安全修复

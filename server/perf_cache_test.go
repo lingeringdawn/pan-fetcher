@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -184,6 +185,64 @@ func mustJSON(t *testing.T, v interface{}) string {
 		t.Fatal(err)
 	}
 	return string(b)
+}
+
+// regexFacets is the original regexp-based implementation, kept as a test
+// oracle for the allocation-free bracket scanner.
+func regexFacets(results []indexer.SearchResult) (tags, groups []string) {
+	tags, groups = []string{}, []string{}
+	seenTag := make(map[string]bool)
+	seenGroup := make(map[string]bool)
+	for i := range results {
+		title := results[i].Title
+		for _, m := range searchTagRe.FindAllStringSubmatch(title, -1) {
+			tag := normalizeFacetTag(m[1])
+			if tag == "" || len(tag) > 40 {
+				continue
+			}
+			if searchEpRangeRe.MatchString(tag) || searchYearTagRe.MatchString(tag) {
+				continue
+			}
+			lk := strings.ToLower(tag)
+			if !seenTag[lk] {
+				seenTag[lk] = true
+				tags = append(tags, tag)
+			}
+		}
+		if m := searchGroupRe.FindStringSubmatch(title); m != nil {
+			g := normalizeFacetTag(m[1])
+			lk := strings.ToLower(g)
+			if !seenGroup[lk] && isValidGroup(g) {
+				seenGroup[lk] = true
+				groups = append(groups, g)
+			}
+		}
+	}
+	return tags, groups
+}
+
+func TestCollectSearchFacetsMatchesRegexReference(t *testing.T) {
+	forty := strings.Repeat("a", 40)
+	titles := []string{
+		"", "plain title", "[tag]", "【标签】", "[]", "【】", "[ ]",
+		"[a][b][c]", "prefix [tag] suffix", "【prefix [tag] suffix】",
+		"[outer[inner]]", "[a[b]c]", "[[nested]]", "[abc】", "【abc]",
+		"[unclosed", "[a]b]c", "[" + forty + "]", "[" + forty + "a]",
+		"[" + strings.Repeat("界", 40) + "]", "[" + strings.Repeat("界", 13) + "]",
+		"[" + strings.Repeat("界", 14) + "]", "[vc b] lowercase",
+		"[VCB-Studio][繁体][简体]", "[DBD制作组]", "【DBD制作组】",
+		"[01(01)][2024][1080P]", "\ufeff[tag]", "[a😀b]", "[a\nb]",
+		"[a]b【c】d[e]",
+	}
+	for _, title := range titles {
+		results := []indexer.SearchResult{{Title: title}}
+		wantTags, wantGroups := regexFacets(results)
+		gotTags, gotGroups := collectSearchFacets(results)
+		if !reflect.DeepEqual(gotTags, wantTags) || !reflect.DeepEqual(gotGroups, wantGroups) {
+			t.Errorf("title %q:\n tags = %q, want %q\n groups = %q, want %q",
+				title, gotTags, wantTags, gotGroups, wantGroups)
+		}
+	}
 }
 
 // TestApplyKeywordFilterPrecomputedTerms pins the semantics after hoisting the

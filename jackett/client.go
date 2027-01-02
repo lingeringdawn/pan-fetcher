@@ -305,14 +305,7 @@ func checkTorznabBody(body []byte) error {
 	if err := xml.Unmarshal(trimmed, &e); err != nil {
 		return fmt.Errorf("jackett 返回错误响应")
 	}
-	desc := strings.TrimSpace(e.Description)
-	if desc == "" {
-		desc = "unknown error"
-	}
-	if e.Code == 100 || strings.Contains(strings.ToLower(desc), "api key") {
-		return fmt.Errorf("API Key 无效：%s", desc)
-	}
-	return fmt.Errorf("Jackett 返回错误 (code %d)：%s", e.Code, desc)
+	return torznabErrorFor(e.Code, e.Description)
 }
 
 // Test verifies the Jackett connection and that the API key is accepted.
@@ -537,20 +530,12 @@ func searchTorznab(cfg Config, indexerPath, query string, categories []int, offs
 		return nil, fmt.Errorf("jackett HTTP %d: %s", resp.StatusCode, string(body))
 	}
 
-	data, err := readLimited(resp.Body, maxSearchBytes)
+	// Stream the feed through the size limit instead of buffering the whole
+	// body and parsing it twice. decodeTorznab also recognises the HTTP 200
+	// <error> document Jackett returns for a bad API key.
+	rssData, err := parseTorznabSearchBody(resp.Body, maxSearchBytes)
 	if err != nil {
-		return nil, fmt.Errorf("jackett read: %w", err)
-	}
-	// Jackett answers an unauthorised search with HTTP 200 and an <error>
-	// document. Without this check the unmarshal below would succeed with zero
-	// items, silently presenting "no results" for a bad API key.
-	if err := checkTorznabBody(data); err != nil {
 		return nil, err
-	}
-
-	var rssData rss
-	if err := xml.Unmarshal(data, &rssData); err != nil {
-		return nil, fmt.Errorf("jackett xml: %w", err)
 	}
 
 	results := make([]Result, 0, len(rssData.Channel.Items))

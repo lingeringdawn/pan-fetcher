@@ -31,6 +31,7 @@ import (
 	"syscall"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/lingeringdawn/pan-fetcher/config"
 	"github.com/lingeringdawn/pan-fetcher/indexer"
@@ -292,6 +293,12 @@ const torrentErrorsKey = "_torrent_errors"
 const hashNamesKey = "_hash_names"
 const subHashNamesKey = "_sub_hash_names"
 
+// dedupSaveDelay batches torrent-cache updates made while resolving a feed.
+// SetTorrentHash/SetTorrentError used to rewrite the whole dedup JSON (under
+// the cache mutex) for every torrent link, so a large feed paid one full file
+// rewrite per item.
+const dedupSaveDelay = 400 * time.Millisecond
+
 type dedupCache struct {
 	mu            sync.Mutex
 	subs          map[string]map[string]bool // subKey -> infoHash -> true
@@ -305,6 +312,8 @@ type dedupCache struct {
 	// other subscription's title. subKey -> infoHash -> name.
 	subNames     map[string]map[string]string
 	totalEntries int // running counter, O(1)
+	dirty        bool
+	saveTimer    *time.Timer
 }
 
 var globalDedup = &dedupCache{
@@ -317,6 +326,11 @@ var globalDedup = &dedupCache{
 func (d *dedupCache) Load() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.saveTimer != nil {
+		d.saveTimer.Stop()
+		d.saveTimer = nil
+	}
+	d.dirty = false
 	data, err := os.ReadFile(dedupCachePath)
 	if err != nil {
 		return
@@ -387,6 +401,29 @@ func (d *dedupCache) Save() {
 	d.saveLocked()
 }
 
+// scheduleSaveLocked marks the cache dirty and arranges one debounced write.
+func (d *dedupCache) scheduleSaveLocked() {
+	d.dirty = true
+	if d.saveTimer == nil {
+		d.saveTimer = time.AfterFunc(dedupSaveDelay, d.Flush)
+	}
+}
+
+// Flush writes pending torrent-cache changes now. It is used by Shutdown and
+// by tests that reload from disk immediately.
+func (d *dedupCache) Flush() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.saveTimer != nil {
+		d.saveTimer.Stop()
+		d.saveTimer = nil
+	}
+	if !d.dirty {
+		return
+	}
+	d.saveLocked()
+}
+
 // dedupStoreKey derives the key under which a release is remembered.
 //
 // The info hash is preferred, because the same torrent is often advertised with
@@ -409,12 +446,14 @@ func dedupStoreKey(magnet string) string {
 }
 
 func (d *dedupCache) Has(subKey, magnet string) bool {
-	d.mu.Lock()
-	defer d.mu.Unlock()
+	// Deriving the key parses and lower-cases the magnet; doing it before
+	// taking the mutex keeps the lock hold to a single map lookup.
 	k := dedupStoreKey(magnet)
 	if k == "" {
 		return false
 	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	set := d.subs[subKey]
 	if set == nil {
 		return false
@@ -423,12 +462,13 @@ func (d *dedupCache) Has(subKey, magnet string) bool {
 }
 
 func (d *dedupCache) Add(subKey, magnet string) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
 	h := dedupStoreKey(magnet)
 	if h == "" {
 		return
 	}
+	name := rsssite.ExtractNameFromMagnet(magnet)
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	if d.subs[subKey] == nil {
 		d.subs[subKey] = make(map[string]bool)
 	}
@@ -437,7 +477,7 @@ func (d *dedupCache) Add(subKey, magnet string) {
 	}
 	d.subs[subKey][h] = true
 	// Store display name from magnet dn= parameter
-	if name := rsssite.ExtractNameFromMagnet(magnet); name != "" {
+	if name != "" {
 		d.hashNames[h] = name
 	}
 }
@@ -507,7 +547,7 @@ func (d *dedupCache) SetTorrentHash(url, hash string) {
 	defer d.mu.Unlock()
 	d.torrentURLs[url] = hash
 	delete(d.torrentErrors, url) // clear any previous error
-	d.saveLocked()
+	d.scheduleSaveLocked()
 }
 
 func (d *dedupCache) GetTorrentError(url string) (errMsg string, ok bool) {
@@ -521,7 +561,7 @@ func (d *dedupCache) SetTorrentError(url, errMsg string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.torrentErrors[url] = errMsg
-	d.saveLocked()
+	d.scheduleSaveLocked()
 }
 
 // SetDisplayName records the release title for the entry a magnet is stored
@@ -535,12 +575,12 @@ func (d *dedupCache) SetDisplayName(subKey, magnet, name string) {
 	if strings.TrimSpace(name) == "" {
 		return
 	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
 	h := dedupStoreKey(magnet)
 	if h == "" {
 		return
 	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	if d.subNames == nil {
 		d.subNames = make(map[string]map[string]string)
 	}
@@ -581,6 +621,11 @@ func (d *dedupCache) GetHashName(hash string) string {
 }
 
 func (d *dedupCache) saveLocked() {
+	if d.saveTimer != nil {
+		d.saveTimer.Stop()
+		d.saveTimer = nil
+	}
+	d.dirty = false
 	raw := make(map[string]interface{}, len(d.subs)+3)
 	urls := make(map[string]string, len(d.torrentURLs))
 	for url, hash := range d.torrentURLs {
@@ -1972,6 +2017,7 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	}
 	runtimeIssues.Flush()
 	indexerHealth.Flush()
+	globalDedup.Flush()
 	if s.agent() != nil {
 		if err := s.agent().StoreClose(); err != nil {
 			log.Printf("failed to close database: %v\n", err)
@@ -2152,7 +2198,7 @@ func (s *Server) handleRssSearch(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Dedup (same as search)
-	se.Results = dedupSlice(se.Results, nil)
+	se.Results = dedupSlice(se.Results)
 
 	// Keep the subscription feed consistent with the search list: when the
 	// "filter out results without the search terms" setting is on (default),
@@ -3492,8 +3538,19 @@ func collectSearchFacets(results []indexer.SearchResult) (tags, groups []string)
 	seenGroup := make(map[string]bool)
 	for i := range results {
 		title := results[i].Title
-		for _, m := range searchTagRe.FindAllStringSubmatch(title, -1) {
-			tag := normalizeFacetTag(m[1])
+		search := 0
+		for search < len(title) {
+			rel := strings.IndexAny(title[search:], "[【")
+			if rel < 0 {
+				break
+			}
+			raw, next, ok := bracketContentAt(title, search+rel)
+			if !ok {
+				search = next
+				continue
+			}
+			search = next
+			tag := normalizeFacetTag(raw)
 			if tag == "" || len(tag) > 40 {
 				continue
 			}
@@ -3506,8 +3563,8 @@ func collectSearchFacets(results []indexer.SearchResult) (tags, groups []string)
 				tags = append(tags, tag)
 			}
 		}
-		if m := searchGroupRe.FindStringSubmatch(title); m != nil {
-			g := normalizeFacetTag(m[1])
+		if raw, ok := firstBracketContent(title); ok {
+			g := normalizeFacetTag(raw)
 			lk := strings.ToLower(g)
 			if !seenGroup[lk] && isValidGroup(g) {
 				seenGroup[lk] = true
@@ -3522,6 +3579,48 @@ func collectSearchFacets(results []indexer.SearchResult) (tags, groups []string)
 		groups = []string{}
 	}
 	return tags, groups
+}
+
+// bracketContentAt parses one bracket-delimited tag starting at start, with
+// the same 1..40 rune content and []/【】 delimiters as searchTagRe. It returns
+// the byte offset where the next match may begin: just past the closing
+// delimiter on success, or just past the opening delimiter on failure so a
+// nested opener can still match (as a regex engine would try).
+func bracketContentAt(title string, start int) (content string, next int, ok bool) {
+	openWidth := 0
+	switch {
+	case start < len(title) && title[start] == '[':
+		openWidth = 1
+	case start < len(title) && strings.HasPrefix(title[start:], "【"):
+		openWidth = len("【")
+	default:
+		return "", start, false
+	}
+	contentStart := start + openWidth
+	pos := contentStart
+	count := 0
+	for pos < len(title) {
+		r, size := utf8.DecodeRuneInString(title[pos:])
+		if r == ']' || r == '】' {
+			if count == 0 {
+				return "", contentStart, false
+			}
+			return title[contentStart:pos], pos + size, true
+		}
+		count++
+		if count > 40 {
+			return "", contentStart, false
+		}
+		pos += size
+	}
+	return "", contentStart, false
+}
+
+// firstBracketContent returns the content of a bracket-delimited prefix,
+// matching the anchored searchGroupRe pattern without allocating submatches.
+func firstBracketContent(title string) (string, bool) {
+	content, _, ok := bracketContentAt(title, 0)
+	return content, ok
 }
 
 func buildAllTagsList(results []indexer.SearchResult) []string {
@@ -4780,12 +4879,12 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 			} else if !selectedLower[trackerLower] {
 				continue
 			}
-			var pubDate time.Time
-			if r.PublishDate != "" {
-				pubDate, _ = time.Parse(time.RFC1123Z, r.PublishDate)
-				if pubDate.IsZero() {
-					pubDate, _ = time.Parse(time.RFC1123, r.PublishDate)
-				}
+			pubDate, parsedDate := parseJackettDate(r.PublishDate)
+			dateFmt := ""
+			if parsedDate {
+				dateFmt = pubDate.Format("2006-01-02 15:04")
+			} else {
+				dateFmt = formatJackettDate(r.PublishDate)
 			}
 			se.Results = append(se.Results, indexer.SearchResult{
 				Title:       r.Title,
@@ -4793,7 +4892,7 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 				PageURL:     r.Link,
 				Size:        r.Size,
 				SizeFmt:     formatSize(r.Size),
-				DateFmt:     formatJackettDate(r.PublishDate),
+				DateFmt:     dateFmt,
 				Seeders:     r.Seeders,
 				Leechers:    r.Peers,
 				IndexerID:   r.Tracker,
@@ -4823,11 +4922,11 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		// sorting, keyword filtering, paging — is done by the browser on the
 		// complete result set embedded in the page (see search_payload.go), so
 		// there is no shared server-side cache and no global lock to contend on.
-		results := dedupSlice(se.Results, nil)
+		results := dedupSlice(se.Results)
 		for i := range results {
 			if results[i].Group == "" {
-				if m := searchGroupRe.FindStringSubmatch(results[i].Title); m != nil {
-					g := strings.TrimSpace(m[1])
+				if raw, ok := firstBracketContent(results[i].Title); ok {
+					g := strings.TrimSpace(raw)
 					if isValidGroup(g) {
 						results[i].Group = g
 					}
@@ -6337,27 +6436,39 @@ func formatSize(bytes int64) string {
 	case bytes <= 0:
 		return "-"
 	case bytes < 1024:
-		return fmt.Sprintf("%dB", bytes)
+		return strconv.FormatInt(bytes, 10) + "B"
 	case bytes < 1024*1024:
-		return fmt.Sprintf("%.1fKB", float64(bytes)/1024)
+		return strconv.FormatFloat(float64(bytes)/1024, 'f', 1, 64) + "KB"
 	case bytes < 1024*1024*1024:
-		return fmt.Sprintf("%.1fMB", float64(bytes)/(1024*1024))
+		return strconv.FormatFloat(float64(bytes)/(1024*1024), 'f', 1, 64) + "MB"
 	default:
-		return fmt.Sprintf("%.2fGB", float64(bytes)/(1024*1024*1024))
+		return strconv.FormatFloat(float64(bytes)/(1024*1024*1024), 'f', 2, 64) + "GB"
 	}
 }
 
 func formatJackettDate(s string) string {
-	for _, f := range []string{time.RFC1123Z, time.RFC1123, "Mon, 02 Jan 2006 15:04:05 -0700"} {
-		if t, err := time.Parse(f, s); err == nil {
-			return t.Format("2006-01-02 15:04")
-		}
+	if t, ok := parseJackettDate(s); ok {
+		return t.Format("2006-01-02 15:04")
 	}
 	if len(s) > 10 {
 		return s[5:16]
 	}
 	return s
 }
+
+// parseJackettDate parses the two RFC 1123 variants Torznab feeds emit. The
+// former format list also carried "Mon, 02 Jan 2006 15:04:05 -0700", which is
+// byte-for-byte identical to RFC1123Z and was only ever tried a second time.
+func parseJackettDate(s string) (time.Time, bool) {
+	for _, layout := range jackettDateLayouts {
+		if t, err := time.Parse(layout, s); err == nil {
+			return t, true
+		}
+	}
+	return time.Time{}, false
+}
+
+var jackettDateLayouts = [...]string{time.RFC1123Z, time.RFC1123}
 
 func formatDuration(d time.Duration) string {
 	if d < time.Minute {

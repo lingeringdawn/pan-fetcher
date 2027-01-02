@@ -1,9 +1,10 @@
 package server
 
 import (
+	"bytes"
 	"encoding/json"
 	"html/template"
-	"strings"
+	"sync"
 
 	"github.com/lingeringdawn/pan-fetcher/indexer"
 )
@@ -82,13 +83,30 @@ func searchItems(results []indexer.SearchResult) []searchItem {
 // legally contain "</script>", which would otherwise close the element and
 // break the page. JSON.parse yields the original strings again.
 func buildSearchPayloadJSON(p searchPayload) template.JS {
-	b, err := json.Marshal(p)
-	if err != nil {
+	buf := searchPayloadBufferPool.Get().(*bytes.Buffer)
+	buf.Reset()
+	if err := json.NewEncoder(buf).Encode(p); err != nil {
+		searchPayloadBufferPool.Put(buf)
 		return template.JS("null")
 	}
+	b := buf.Bytes()
+	// Encoder always appends a newline; the embedded payload does not need it.
+	if n := len(b); n > 0 && b[n-1] == '\n' {
+		b = b[:n-1]
+	}
+	// Encoder HTML-escapes <, > and & as \u003c, \u003e and \u0026 by default,
+	// so no extra full-payload replacement passes are needed. Copy the bytes
+	// out before returning the buffer to the pool.
 	s := string(b)
-	s = strings.ReplaceAll(s, "<", `\u003c`)
-	s = strings.ReplaceAll(s, ">", `\u003e`)
-	s = strings.ReplaceAll(s, "&", `\u0026`)
+	searchPayloadBufferPool.Put(buf)
 	return template.JS(s)
+}
+
+// searchPayloadBufferPool reuses the encoder buffer across the per-search
+// payload builds. json.NewEncoder keeps its internal encode state pooled too,
+// which avoids the 2-3x growth churn of json.Marshal for a ~20-30 KB payload.
+var searchPayloadBufferPool = sync.Pool{
+	New: func() interface{} {
+		return bytes.NewBuffer(make([]byte, 0, 32<<10))
+	},
 }

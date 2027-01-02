@@ -140,3 +140,20 @@ func BenchmarkHandleSearchE2E(b *testing.B) {
 		}
 	}
 }
+
+func BenchmarkBuildSearchPayloadJSON(b *testing.B) {
+	results := perfBenchResults(60)
+	p := searchPayload{
+		Query: "slime", PageSize: 50,
+		AllTags:   []string{"豌豆字幕组", "1080P", "简体"},
+		AllGroups: []string{"豌豆字幕组"},
+		Results:   searchItems(results),
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if len(buildSearchPayloadJSON(p)) == 0 {
+			b.Fatal("empty payload")
+		}
+	}
+}

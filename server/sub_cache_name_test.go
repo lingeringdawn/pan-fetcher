@@ -84,7 +84,10 @@ func newNameTestDedup(t *testing.T) *dedupCache {
 	savedPath := dedupCachePath
 	dedupCachePath = filepath.Join(t.TempDir(), "dedup-cache.json")
 	t.Cleanup(func() { dedupCachePath = savedPath })
-	return newTestDedup()
+	d := newTestDedup()
+	// Stop any debounced SetTorrentHash write before TempDir is removed.
+	t.Cleanup(d.Flush)
+	return d
 }
 
 // TestDedupSetDisplayName verifies the RSS item title is what the cache list

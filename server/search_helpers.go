@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"strconv"
 	"strings"
 	"time"
 
@@ -16,31 +15,38 @@ import (
 	"github.com/lingeringdawn/pan-fetcher/indexer"
 )
 
-// dedupKey returns a compact deduplication key.  Uses the most specific
-// identifier available: InfoHash > MagnetURL > Title+Size.
-// The leading char encodes the type: 'h'=InfoHash, 'm'=MagnetURL, 't'=Title+Size.
-func dedupKey(r indexer.SearchResult) string {
+// dedupKey is a struct rather than a concatenated string so deduplicating a
+// full result set does not allocate one key string per item. The kind field
+// keeps the InfoHash > MagnetURL > Title+Size priority and prevents collisions
+// between the three identifier spaces.
+type searchDedupKey struct {
+	kind byte
+	text string
+	size int64
+}
+
+func dedupKey(r indexer.SearchResult) searchDedupKey {
 	if r.InfoHash != "" {
-		return "h" + r.InfoHash
+		return searchDedupKey{kind: 'h', text: r.InfoHash}
 	}
 	if r.MagnetURL != "" {
-		return "m" + r.MagnetURL
+		return searchDedupKey{kind: 'm', text: r.MagnetURL}
 	}
-	// Avoid fmt.Sprintf in hot path
-	return "t" + r.Title + "\x00" + strconv.FormatInt(r.Size, 10)
+	return searchDedupKey{kind: 't', text: r.Title, size: r.Size}
 }
 
 // dedupSlice removes duplicates from a slice, optionally using and updating
 // an existing seen map for cross-batch dedup.  Pass nil to create a fresh set.
 // Keeps the first occurrence of each key (stable ordering).
-func dedupSlice(results []indexer.SearchResult, seen map[string]bool) []indexer.SearchResult {
-	if seen == nil {
-		seen = make(map[string]bool, len(results))
+func dedupSlice(results []indexer.SearchResult) []indexer.SearchResult {
+	if len(results) == 0 {
+		return results
 	}
+	seen := make(map[searchDedupKey]bool, len(results))
 	out := results[:0]
 	for i := range results {
 		key := dedupKey(results[i])
-		if key == "" || seen[key] {
+		if seen[key] {
 			continue
 		}
 		seen[key] = true
