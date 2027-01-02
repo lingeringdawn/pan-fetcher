@@ -275,6 +275,22 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
       --shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.05), 0 4px 14px rgba(16, 24, 40, 0.05);
       --shadow-md: 0 12px 32px rgba(16, 24, 40, 0.12);
       --focus-ring: 0 0 0 3px rgba(15, 108, 189, 0.22);
+      --btn-primary-start: #0f7fa6;
+      --btn-primary-end: #0d6f95;
+      --btn-primary-hover-start: #0e789e;
+      --btn-primary-hover-end: #0b698c;
+      --btn-secondary-bg: #eaf7fa;
+      --btn-secondary-hover: #dcf3f8;
+      --btn-secondary-fg: #0d6b82;
+      --btn-secondary-line: #c9e6ee;
+      --btn-danger-bg: #fff1ee;
+      --btn-danger-hover: #ffe7e2;
+      --btn-danger-fg: #b23a2c;
+      --btn-danger-line: #f4d1cb;
+      --btn-neutral-bg: rgba(255, 255, 255, 0.82);
+      --btn-neutral-fg: #465a6e;
+      --btn-line: rgba(15, 23, 42, 0.10);
+      --btn-focus-ring: 0 0 0 3px rgba(18, 134, 164, 0.22);
       --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
     }
     * { box-sizing: border-box; }
@@ -330,11 +346,11 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
     .sidebar-title { font-size: 17px; font-weight: 650; letter-spacing: -0.2px; color: var(--text); white-space: nowrap; }
     .sidebar-toggle-btn {
       flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center;
-      width: 28px; height: 28px; padding: 0; margin: 0;
-      background: none; border: 1px solid transparent; border-radius: 7px;
+      width: 28px; height: 28px; min-height: 0; padding: 0; margin: 0; gap: 0; line-height: 1;
+      background: none; border: 1px solid transparent; border-radius: 8px; box-shadow: none;
       color: var(--muted); cursor: pointer; transition: background .15s, color .15s, border-color .15s;
     }
-    .sidebar-toggle-btn:hover { background: rgba(16, 24, 40, 0.06); color: var(--text); border-color: transparent; }
+    .sidebar-toggle-btn:hover { background: var(--btn-secondary-bg); color: var(--btn-secondary-fg); border-color: transparent; }
     .lang-select {
       margin: 0 0 0 auto; width: auto; font-size: 11px; padding: 2px 4px;
       border: 1px solid var(--line); border-radius: 6px; background: rgba(255, 255, 255, 0.6); color: var(--muted);
@@ -478,96 +494,159 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
     .switch > input[type="checkbox"]:checked::after { transform: translateX(16px); border: 0; }
     fieldset { border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; margin: 0 0 14px; background: rgba(255, 255, 255, 0.42); }
     legend { padding: 0 8px; font-weight: 600; }
-    button {
+    /* Button system: calm, airy surfaces with a fresh ocean-blue accent.
+       The base is a neutral action; semantic variants carry the tone and the
+       size modifiers keep toolbars, tables and forms visually consistent. */
+    button, .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      min-height: 34px;
       margin-top: 10px;
-      border: 1px solid transparent;
-      border-radius: 8px;
       padding: 7px 14px;
-      background: linear-gradient(180deg, #1b79c9 0%, #0f6cbd 100%);
-      color: #fff;
+      border: 1px solid var(--btn-line);
+      border-radius: 10px;
+      background: var(--btn-neutral-bg);
+      color: var(--btn-neutral-fg);
       font: inherit;
-      font-size: 13.5px;
+      font-size: 13px;
       font-weight: 600;
+      line-height: 1.2;
+      letter-spacing: .005em;
+      white-space: nowrap;
+      text-decoration: none;
       cursor: pointer;
-      transition: background .15s, box-shadow .15s, transform .06s var(--ease), filter .15s;
+      box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04);
+      transition: background .16s var(--ease), border-color .16s var(--ease), color .16s var(--ease), box-shadow .16s var(--ease), transform .12s var(--ease);
     }
-    button:hover { filter: brightness(1.06); box-shadow: 0 2px 8px rgba(15, 108, 189, 0.22); }
-    button:active { transform: scale(.985); filter: brightness(.94); }
-    button:focus-visible { outline: none; box-shadow: var(--focus-ring); }
-    button:disabled { opacity: .5; cursor: not-allowed; box-shadow: none; }
-    button.secondary { background: var(--accent-2); }
-    /* Button variants (Fluent-inspired): inline backgrounds set by the
-       templates and by JS modals are remapped here, so every button uses one
-       language. Filled accent = primary action; tinted surface + dark text =
-       secondary / danger; neutral bordered surface = ordinary action. */
-    button[style*="var(--accent)"]:not(:disabled) {
-      background: linear-gradient(180deg, #2a7ed2 0%, #0f6cbd 100%) !important;
-      color: #fff !important;
-      border: 1px solid rgba(10, 80, 140, 0.55) !important;
-      box-shadow: 0 1px 2px rgba(15, 108, 189, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+    a.btn { margin-top: 0; }
+    button .ico, .btn .ico { width: 16px; height: 16px; }
+    button .ico-inline, .btn .ico-inline { margin-right: 0; vertical-align: middle; }
+    button:focus-visible, .btn:focus-visible { outline: none; box-shadow: var(--btn-focus-ring); }
+    button:disabled { opacity: .48; cursor: not-allowed; box-shadow: none; }
+    .btn:hover:not(:disabled) {
+      background: #ffffff; border-color: rgba(18, 134, 164, 0.30); color: var(--btn-secondary-fg);
+      box-shadow: 0 3px 10px rgba(18, 116, 146, 0.10); transform: translateY(-1px); text-decoration: none;
     }
-    button[style*="var(--accent)"]:hover:not(:disabled) {
-      box-shadow: 0 3px 10px rgba(15, 108, 189, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+    .btn:active:not(:disabled) { transform: translateY(0) scale(.97); box-shadow: 0 1px 2px rgba(16, 24, 40, 0.06); }
+    .btn-primary {
+      color: #fff;
+      background: linear-gradient(135deg, var(--btn-primary-start) 0%, var(--btn-primary-end) 100%);
+      border-color: rgba(13, 100, 137, 0.30);
+      box-shadow: 0 2px 6px rgba(15, 111, 139, 0.20), inset 0 1px 0 rgba(255, 255, 255, 0.18);
     }
-    button[style*="var(--accent-2)"]:not(:disabled) {
-      background: rgba(14, 116, 144, 0.10) !important;
-      color: #0a5566 !important;
-      border: 1px solid rgba(14, 116, 144, 0.26) !important;
+    .btn-primary:hover:not(:disabled) {
+      color: #fff;
+      background: linear-gradient(135deg, var(--btn-primary-hover-start) 0%, var(--btn-primary-hover-end) 100%);
+      border-color: rgba(13, 100, 137, 0.38);
+      box-shadow: 0 4px 12px rgba(15, 111, 139, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+    }
+    .btn-secondary {
+      color: var(--btn-secondary-fg);
+      background: var(--btn-secondary-bg);
+      border-color: var(--btn-secondary-line);
       box-shadow: none;
     }
-    button[style*="var(--accent-2)"]:hover:not(:disabled) {
-      background: rgba(14, 116, 144, 0.17) !important;
-      border-color: rgba(14, 116, 144, 0.38) !important;
+    .btn-secondary:hover:not(:disabled) {
+      color: #095b70;
+      background: var(--btn-secondary-hover);
+      border-color: rgba(18, 134, 164, 0.30);
+      box-shadow: 0 3px 9px rgba(18, 128, 150, 0.10);
+    }
+    .btn-neutral { color: var(--btn-neutral-fg); background: var(--btn-neutral-bg); border-color: var(--btn-line); }
+    .btn-danger {
+      color: var(--btn-danger-fg);
+      background: var(--btn-danger-bg);
+      border-color: var(--btn-danger-line);
       box-shadow: none;
     }
-    button[style*="var(--danger)"]:not(:disabled) {
-      background: rgba(196, 43, 28, 0.09) !important;
-      color: #9f2418 !important;
-      border: 1px solid rgba(196, 43, 28, 0.22) !important;
+    .btn-danger:hover:not(:disabled) {
+      color: #9e3022;
+      background: var(--btn-danger-hover);
+      border-color: rgba(196, 43, 28, 0.26);
+      box-shadow: 0 3px 9px rgba(178, 58, 44, 0.08);
+    }
+    .btn-ghost {
+      color: #5a6b7c;
+      background: transparent;
+      border-color: transparent;
       box-shadow: none;
     }
-    button[style*="var(--danger)"]:hover:not(:disabled) {
-      background: rgba(196, 43, 28, 0.16) !important;
-      border-color: rgba(196, 43, 28, 0.36) !important;
+    .btn-ghost:hover:not(:disabled) {
+      color: var(--btn-secondary-fg);
+      background: var(--btn-secondary-bg);
+      border-color: transparent;
       box-shadow: none;
     }
-    button[style*="background:var(--bg)"]:not(:disabled) {
-      background: rgba(255, 255, 255, 0.72) !important;
-      border: 1px solid var(--line) !important;
-      box-shadow: 0 1px 1px rgba(16, 24, 40, 0.04);
+    .btn-sm { min-height: 28px; padding: 4px 10px; border-radius: 8px; font-size: 12px; gap: 5px; }
+    .btn-sm .ico { width: 15px; height: 15px; }
+    .btn-xs { min-height: 26px; padding: 2px 8px; border-radius: 8px; font-size: 11.5px; gap: 4px; }
+    .btn-xs .ico { width: 14px; height: 14px; }
+    .btn-icon { width: 30px; height: 30px; min-height: 0; padding: 0; margin: 0; border-radius: 9px; font-size: 14px; gap: 0; }
+    .btn-icon.btn-sm { width: 27px; height: 27px; border-radius: 8px; }
+    .btn-icon.btn-xs { width: 24px; height: 24px; border-radius: 7px; }
+    .btn-icon:hover:not(:disabled) { transform: none; }
+    .btn-icon:active:not(:disabled) { transform: scale(.94); }
+    .btn-lg { min-height: 40px; padding: 10px 22px; border-radius: 12px; font-size: 14px; gap: 7px; }
+    .btn-pill { border-radius: 999px; padding-left: 22px; padding-right: 22px; }
+    .btn-configured:disabled {
+      opacity: .72; cursor: default; color: var(--muted);
+      background: transparent; border-color: var(--line); box-shadow: none;
     }
-    button[style*="background:var(--bg)"]:hover:not(:disabled) {
-      background: #ffffff !important;
-      border-color: var(--line-strong) !important;
-      box-shadow: 0 1px 4px rgba(16, 24, 40, 0.08);
+    .btn-pagination { min-width: 32px; padding-left: 8px; padding-right: 8px; margin: 0; }
+    .btn-pagination.is-current:disabled {
+      opacity: 1; cursor: default; color: var(--btn-secondary-fg);
+      background: var(--btn-secondary-bg); border-color: var(--btn-secondary-line); box-shadow: none;
     }
-    button[style*="background:#6b7280"]:not(:disabled) {
-      background: rgba(71, 85, 105, 0.12) !important;
-      color: #334155 !important;
-      border: 1px solid rgba(71, 85, 105, 0.22) !important;
-      box-shadow: none;
+    .page-ellipsis { padding: 0 4px; color: var(--muted); font-size: 12px; }
+    .page-total { font-size: 11px; color: var(--muted); margin-left: 8px; }
+    /* Search-result chips share the light, pill-shaped filter language of the
+       discover page. State is carried by .active, never by inline colours. */
+    .filter-bar { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
+    .filter-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .filter-chip {
+      display: inline-flex; align-items: center; padding: 4px 11px; border-radius: 999px;
+      border: 1px solid var(--btn-line); background: rgba(255, 255, 255, 0.62);
+      color: var(--muted); font-size: 11.5px; line-height: 1.35; font-weight: 500;
+      white-space: nowrap; cursor: pointer; user-select: none;
+      transition: background .15s var(--ease), color .15s var(--ease), border-color .15s var(--ease), box-shadow .15s var(--ease);
     }
-    button[style*="background:#6b7280"]:hover:not(:disabled) {
-      background: rgba(71, 85, 105, 0.20) !important;
+    .filter-chip:hover { background: #fff; border-color: rgba(18, 134, 164, 0.30); color: var(--btn-secondary-fg); }
+    .filter-chip.active {
+      background: var(--btn-secondary-bg); border-color: var(--btn-secondary-line);
+      color: var(--btn-secondary-fg); font-weight: 600;
+      box-shadow: inset 0 0 0 1px rgba(18, 134, 164, 0.06);
     }
+    .filter-chip.filter-chip-rss { margin-left: auto; color: var(--btn-secondary-fg); background: var(--btn-secondary-bg); border-color: var(--btn-secondary-line); font-weight: 600; }
+    .filter-chip.filter-chip-rss:hover { background: var(--btn-secondary-hover); border-color: rgba(18, 134, 164, 0.30); }
     .hint { color: var(--muted); font-size: 12px; margin-top: 6px; line-height: 1.55; }
     /* Settings page: the save action is a floating icon button that is only
        shown while the form differs from what was rendered. It sits at the
        bottom-left of the content area, following the sidebar width. */
     .settings-save-fab {
       position: fixed; left: 88px; bottom: 24px; z-index: 70;
-      width: 52px; height: 52px; padding: 0; margin: 0;
+      width: 52px; height: 52px; min-height: 0; padding: 0; margin: 0; gap: 0; line-height: 1;
       display: none; align-items: center; justify-content: center;
-      border-radius: 50%; color: #fff;
-      background: linear-gradient(180deg, #2a7ed2 0%, #0f6cbd 100%);
-      border: 1px solid rgba(10, 80, 140, 0.55);
-      box-shadow: 0 10px 24px rgba(15, 108, 189, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.18);
-      transition: left .22s var(--ease), transform .16s var(--ease), box-shadow .16s var(--ease), filter .15s;
+      border-radius: 17px; color: var(--btn-primary-end);
+      background: rgba(255, 255, 255, 0.92);
+      -webkit-backdrop-filter: blur(14px) saturate(150%);
+      backdrop-filter: blur(14px) saturate(150%);
+      border: 1px solid rgba(15, 127, 155, 0.18);
+      box-shadow: 0 10px 26px rgba(16, 112, 138, 0.16), 0 2px 6px rgba(16, 24, 40, 0.06), inset 0 1px 0 #fff;
+      transition: left .22s var(--ease), transform .16s var(--ease), box-shadow .16s var(--ease), color .15s, background .15s, border-color .15s;
     }
-    .settings-save-fab.show { display: inline-flex; animation: settings-fab-in .18s var(--ease); }
-    .settings-save-fab:hover { filter: brightness(1.06); transform: translateY(-2px); box-shadow: 0 12px 28px rgba(15, 108, 189, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.18); }
-    .settings-save-fab:active { transform: scale(.96); }
-    .settings-save-fab .ico { width: 22px; height: 22px; }
+    .settings-save-fab.show { display: inline-flex; animation: settings-fab-in .2s var(--ease); }
+    .settings-save-fab:hover:not(:disabled) {
+      color: #fff;
+      background: linear-gradient(135deg, var(--btn-primary-start) 0%, var(--btn-primary-end) 100%);
+      border-color: rgba(255, 255, 255, 0.78);
+      transform: translateY(-2px);
+      box-shadow: 0 14px 30px rgba(17, 126, 150, 0.28), 0 0 0 5px rgba(22, 154, 179, 0.10);
+    }
+    .settings-save-fab:active:not(:disabled) { transform: translateY(0) scale(.96); }
+    .settings-save-fab:focus-visible { outline: none; box-shadow: var(--btn-focus-ring), 0 10px 26px rgba(16, 112, 138, 0.18); }
+    .settings-save-fab .ico { width: 23px; height: 23px; stroke-width: 1.9; }
     .main:not(.expanded) .settings-save-fab { left: 254px; }
     @keyframes settings-fab-in { from { opacity: 0; transform: translateY(8px) scale(.96); } to { opacity: 1; transform: translateY(0) scale(1); } }
     .settings-system-grid {
@@ -694,11 +773,13 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
     /* Footer links carry an icon plus a label, so they follow the same rules as
        the nav entries rather than the old text-only styling. */
     .logout-text {
-      display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 8px;
-      color: var(--muted); text-decoration: none; font-size: 13px; white-space: nowrap;
+      display: flex; align-items: center; justify-content: flex-start; gap: 8px; width: 100%;
+      min-height: 0; margin: 0; padding: 8px 10px; border: 0; border-radius: 8px;
+      background: transparent; box-shadow: none;
+      color: var(--muted); text-decoration: none; font-size: 13px; font-weight: 500; line-height: 1.4; white-space: nowrap;
       transition: background .15s, color .15s;
     }
-    .logout-text:hover { background: rgba(16, 24, 40, 0.05); color: var(--text); }
+    .logout-text:hover { background: var(--btn-secondary-bg); color: var(--btn-secondary-fg); }
     .sidebar.collapsed .logout-text { justify-content: center; padding: 8px 0; gap: 0; }
 
     /* search modal */
@@ -825,10 +906,9 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
       document.getElementById('g-modal-body').innerHTML=body;
       var btns=document.getElementById('g-modal-btns');
       btns.innerHTML='';
-      (buttons||[{text:'{{index .T "confirm_btn"}}',cls:'',cb:function(){closeModal()}}]).forEach(function(b){
+      (buttons||[{text:'{{index .T "confirm_btn"}}',cls:'btn-primary',cb:function(){closeModal()}}]).forEach(function(b){
         var btn=document.createElement('button');
-        btn.textContent=b.text;btn.style.margin='0';btn.style.padding='6px 16px';
-        if(b.cls)btn.style.background=b.cls;
+        btn.textContent=b.text;btn.className='btn '+(b.cls||'btn-neutral');btn.style.margin='0';
         if(b.id)btn.id=b.id;
         btn.onclick=function(){if(b.cb)b.cb();};
         btns.appendChild(btn);
@@ -836,9 +916,9 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
       document.getElementById('g-modal').style.display='flex';
     }
     function closeModal(){document.getElementById('g-modal').style.display='none';modalCb=null;}
-    function alertModal(msg){showModal('',escHTML(msg),[{text:'OK',cls:'var(--accent)',cb:function(){closeModal()}}]);}
-    async function confirmAsync(msg){return new Promise(function(resolve){showModal('',escHTML(msg),[{text:'Cancel',cls:'var(--danger)',cb:function(){closeModal();resolve(false);}},{text:'OK',cls:'var(--accent)',cb:function(){closeModal();resolve(true);}}]);});}
-    async function promptModal(title,label,defaultValue){return new Promise(function(resolve){var dv=(defaultValue||'').replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;');var body='<div style="margin-bottom:6px;font-size:13px;color:var(--muted);">'+label+'</div><input id="g-modal-input" style="width:100%;padding:8px;border:1px solid var(--line);border-radius:6px;font-size:14px;box-sizing:border-box;" value="'+dv+'" onkeydown="if(event.key===&quot;Enter&quot;)document.getElementById(&quot;g-modal-btn-ok&quot;).click()" autofocus>';showModal(title,body,[{text:'Cancel',cls:'var(--danger)',cb:function(){closeModal();resolve(null);}},{text:'OK',cls:'var(--accent)',id:'g-modal-btn-ok',cb:function(){var v=document.getElementById('g-modal-input').value.trim();closeModal();resolve(v);}}]);});}
+    function alertModal(msg){showModal('',escHTML(msg),[{text:'OK',cls:'btn-primary',cb:function(){closeModal()}}]);}
+    async function confirmAsync(msg){return new Promise(function(resolve){showModal('',escHTML(msg),[{text:'Cancel',cls:'btn-neutral',cb:function(){closeModal();resolve(false);}},{text:'OK',cls:'btn-primary',cb:function(){closeModal();resolve(true);}}]);});}
+    async function promptModal(title,label,defaultValue){return new Promise(function(resolve){var dv=(defaultValue||'').replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;');var body='<div style="margin-bottom:6px;font-size:13px;color:var(--muted);">'+label+'</div><input id="g-modal-input" style="width:100%;padding:8px;border:1px solid var(--line);border-radius:6px;font-size:14px;box-sizing:border-box;" value="'+dv+'" onkeydown="if(event.key===&quot;Enter&quot;)document.getElementById(&quot;g-modal-btn-ok&quot;).click()" autofocus>';showModal(title,body,[{text:'Cancel',cls:'btn-neutral',cb:function(){closeModal();resolve(null);}},{text:'OK',cls:'btn-primary',id:'g-modal-btn-ok',cb:function(){var v=document.getElementById('g-modal-input').value.trim();closeModal();resolve(v);}}]);});}
     function openSearchModal(){
       var m=document.getElementById('search-modal');
       if(m)m.classList.add('active');
@@ -929,7 +1009,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
     </div>
     <div class="sidebar-footer">
       <form action="/logout" method="post" style="display:inline;margin:0;">
-        <button type="submit" class="logout-text" style="background:none;border:none;padding:0;font:inherit;color:inherit;cursor:pointer;display:flex;align-items:center;gap:8px;width:100%;" title="{{navTitle $.Lang "logout"}}">{{navIcon "logout"}}{{navText $.Lang "logout"}}</button>
+        <button type="submit" class="logout-text" title="{{navTitle $.Lang "logout"}}">{{navIcon "logout"}}{{navText $.Lang "logout"}}</button>
       </form>
       <a href="/about" class="logout-text" title="{{navTitle $.Lang "about"}}">{{navIcon "about"}}{{navText $.Lang "about"}}</a>
     </div>
@@ -956,7 +1036,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
         <h3 style="margin:0;">{{ico "warning"}} {{index .T "issue_panel_title"}} ({{len .Issues}})</h3>
         <form method="post" action="/issues/dismiss" style="margin:0;">
           <input type="hidden" name="all" value="1">
-          <button type="submit" style="margin:0;padding:3px 10px;font-size:12px;background:var(--bg);border:1px solid var(--line);color:var(--text);">{{index .T "issue_panel_clear_all"}}</button>
+        <button type="submit" class="btn btn-neutral btn-sm" style="margin:0;">{{index .T "issue_panel_clear_all"}}</button>
         </form>
       </div>
       {{range .Issues}}
@@ -968,7 +1048,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
         </div>
         <form method="post" action="/issues/dismiss" style="margin:0;">
           <input type="hidden" name="key" value="{{.Key}}">
-          <button type="submit" style="margin:0;padding:2px 8px;font-size:11px;background:var(--bg);border:1px solid var(--line);color:var(--muted);">{{index $.T "issue_panel_dismiss"}}</button>
+          <button type="submit" class="btn btn-neutral btn-xs" style="margin:0;">{{index $.T "issue_panel_dismiss"}}</button>
         </form>
       </div>
       {{end}}
@@ -1031,11 +1111,11 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
           <label for="cid">{{index .T "cid"}}</label>
           <div style="display:flex;gap:4px;">
             <input id="cid" name="cid" placeholder="{{index .T "cid_ph"}}" style="flex:1;">
-            <button type="button" onclick="browseDirsFor('cid')" style="margin:0;padding:4px 8px;font-size:12px;background:var(--accent-2);white-space:nowrap;">{{index .T "browse_btn"}}</button>
+            <button type="button" class="btn btn-secondary btn-sm" onclick="browseDirsFor('cid')" style="margin:0;white-space:nowrap;">{{index .T "browse_btn"}}</button>
           </div>
           <label for="savepath">{{index .T "savepath"}}</label>
           <input id="savepath" name="savepath" placeholder="{{index .T "savepath_ph"}}">
-          <button type="submit">{{index .T "submit_task"}}</button>
+          <button type="submit" class="btn btn-primary">{{index .T "submit_task"}}</button>
         </form>
         <div class="hint">{{index .T "json_api"}} <code>POST /add</code></div>
       </div>
@@ -1050,7 +1130,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
         {{range .FSCrumbs}}<a class="crumb" href="/fs?dir={{.ID}}">{{if eq .ID "0"}}{{index $.T "root_dir"}}{{else}}{{.Name}}{{end}}</a><span class="crumb-sep">/</span>{{end}}
       </div>
       <div style="margin-bottom:10px;">
-        <button onclick="fsNewFolder('{{.FSCurrentID}}')" style="padding:4px 12px;font-size:12px;">{{ico "folder-plus"}}{{index .T "new_folder"}}</button>
+        <button class="btn btn-primary btn-sm" onclick="fsNewFolder('{{.FSCurrentID}}')" style="margin-top:0;">{{ico "folder-plus"}}{{index .T "new_folder"}}</button>
       </div>
       {{if .FSEntries}}
       <table class="tbl fs-tbl">
@@ -1063,10 +1143,10 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
           <td class="muted">{{.Size}}</td>
           <td class="muted mono">{{.ID}}</td>
           <td style="white-space:nowrap;">
-            <button onclick="fsRename('{{.ID}}','{{.Name}}')" style="padding:2px 6px;font-size:11px;margin:0;" title="{{index $.T "rename"}}">{{ico "edit"}}</button>
-            <button onclick="fsMove('{{.ID}}','{{.Name}}')" style="padding:2px 6px;font-size:11px;margin:0;" title="{{index $.T "move"}}">{{ico "move"}}</button>
-            <button onclick="fsCopy('{{.ID}}','{{.Name}}')" style="padding:2px 6px;font-size:11px;margin:0;" title="{{index $.T "copy"}}">{{ico "copy"}}</button>
-            <button onclick="fsDelete('{{.ID}}','{{.Name}}')" style="background:var(--danger);padding:2px 6px;font-size:11px;margin:0;" title="{{index $.T "delete"}}">{{ico "close"}}</button>
+            <button class="btn btn-icon btn-neutral btn-sm" onclick="fsRename('{{.ID}}','{{.Name}}')" title="{{index $.T "rename"}}">{{ico "edit"}}</button>
+            <button class="btn btn-icon btn-neutral btn-sm" onclick="fsMove('{{.ID}}','{{.Name}}')" title="{{index $.T "move"}}">{{ico "move"}}</button>
+            <button class="btn btn-icon btn-neutral btn-sm" onclick="fsCopy('{{.ID}}','{{.Name}}')" title="{{index $.T "copy"}}">{{ico "copy"}}</button>
+            <button class="btn btn-icon btn-danger btn-sm" onclick="fsDelete('{{.ID}}','{{.Name}}')" title="{{index $.T "delete"}}">{{ico "close"}}</button>
           </td>
         </tr>{{end}}
         </tbody>
@@ -1082,14 +1162,14 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
     <div class="card panel">
       <h2>{{index .T "subs_mgmt"}} ({{len .RssSubs}})
         <button type="button" onclick="openSubForm('','')" title="{{index .T "add_sub_hint"}}"
-          style="float:right;margin:0;padding:5px 14px;font-size:13px;background:var(--accent-2);">{{index .T "add_sub_btn"}}</button>
+          class="btn btn-primary" style="float:right;margin:0;">{{index .T "add_sub_btn"}}</button>
         {{if not .RssSubs}}<span style="font-weight:400;font-size:12px;color:var(--muted);margin-left:8px;">{{index .T "no_subs_hint"}}</span>{{end}}
       </h2>
       {{if .RssSubs}}
       <div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap;">
-        <button onclick="toggleAllSubs(true)" style="margin:0;padding:4px 12px;font-size:12px;background:var(--accent-2);">{{index .T "enable_all"}}</button>
-        <button onclick="toggleAllSubs(false)" style="margin:0;padding:4px 12px;font-size:12px;background:var(--danger);">{{index .T "disable_all"}}</button>
-        <button onclick="clearAllCache()" style="margin:0;padding:4px 12px;font-size:12px;background:#6b7280;">{{index .T "clear_all_cache"}}</button>
+        <button class="btn btn-secondary btn-sm" onclick="toggleAllSubs(true)" style="margin:0;">{{index .T "enable_all"}}</button>
+        <button class="btn btn-danger btn-sm" onclick="toggleAllSubs(false)" style="margin:0;">{{index .T "disable_all"}}</button>
+        <button class="btn btn-neutral btn-sm" onclick="clearAllCache()" style="margin:0;">{{index .T "clear_all_cache"}}</button>
       </div>
       <table class="tbl">
         <thead><tr>
@@ -1115,7 +1195,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
               <input type="hidden" name="id" value="{{.ID}}">
               <input type="hidden" name="site" value="{{.Site}}">
               <input type="hidden" name="name" value="{{.Name}}">
-              <button type="submit" style="padding:2px 8px;font-size:11px;margin:0;{{if .Enabled}}background:var(--accent-2);{{else}}background:var(--danger);{{end}}">{{if .Enabled}}{{index $.T "enabled"}}{{else}}{{index $.T "disabled"}}{{end}}</button>
+              <button type="submit" class="btn btn-xs {{if .Enabled}}btn-secondary{{else}}btn-danger{{end}}" style="margin:0;">{{if .Enabled}}{{index $.T "enabled"}}{{else}}{{index $.T "disabled"}}{{end}}</button>
             </form>
           </td>
           <td>
@@ -1124,21 +1204,21 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
             {{if gt .CacheCount 0}}
             <form action="/dedup/clear" method="post" style="display:inline;">
               <input type="hidden" name="sub" value="{{.DedupKey}}">
-              <button type="submit" style="padding:1px 6px;font-size:10px;margin:0;background:var(--danger);" onclick="submitConfirm(this.form,'{{index $.T "confirm_clear_cache_msg"}}')">{{index $.T "clear"}}</button>
+              <button type="submit" class="btn btn-danger btn-xs" style="margin:0;" onclick="submitConfirm(this.form,'{{index $.T "confirm_clear_cache_msg"}}')">{{index $.T "clear"}}</button>
             </form>
             {{end}}
           </td>
           <td style="font-size:12px;color:var(--muted);white-space:nowrap;">{{.CreatedAt}}</td>
           <td style="font-size:12px;color:var(--muted);white-space:nowrap;" title="{{index $.T "sub_updated_hint"}}">{{.LastRunAt}}</td>
           <td style="white-space:nowrap;">
-            <button data-sub-id="{{.ID}}" onclick="runSub(this)" style="padding:2px 6px;font-size:11px;margin:0;background:var(--accent);" title="{{index $.T "sub_run"}}">{{ico "play"}}</button>
-            <button onclick="editSubInline(this)" style="padding:2px 6px;font-size:11px;margin:0;">{{ico "edit"}}</button>
+            <button class="btn btn-icon btn-secondary btn-sm" data-sub-id="{{.ID}}" onclick="runSub(this)" title="{{index $.T "sub_run"}}">{{ico "play"}}</button>
+            <button class="btn btn-icon btn-neutral btn-sm" onclick="editSubInline(this)">{{ico "edit"}}</button>
             <form action="/subs" method="post" style="display:inline;">
               <input type="hidden" name="action" value="delete">
               <input type="hidden" name="id" value="{{.ID}}">
               <input type="hidden" name="site" value="{{.Site}}">
               <input type="hidden" name="name" value="{{.Name}}">
-              <button type="submit" style="background:var(--danger);padding:2px 8px;font-size:11px;margin:0;" onclick="submitConfirm(this.form,'{{index $.T "confirm_delete_sub"}}')">{{ico "close"}}</button>
+              <button type="submit" class="btn btn-icon btn-danger btn-sm" onclick="submitConfirm(this.form,'{{index $.T "confirm_delete_sub"}}')">{{ico "close"}}</button>
             </form>
           </td>
         </tr>
@@ -1155,8 +1235,8 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
                   <div><label>CID</label><input name="cid" value="{{.Cid}}" style="font-size:13px;width:120px;"></div>
                   <div><label>{{index $.T "subdir_label"}}</label><input name="savepath" value="{{.SavePath}}" style="font-size:13px;width:100px;"></div>
                   <div><label>{{index $.T "filter_label"}}</label><input name="filter" value="{{.Filter}}" style="font-size:13px;width:100px;"></div>
-                  <button type="submit" style="margin-top:0;">{{index $.T "save"}}</button>
-                  <button type="button" onclick="closeAllEditRows()" style="margin-top:0;background:var(--danger);">{{index $.T "cancel"}}</button>
+                  <button type="submit" class="btn btn-primary btn-sm" style="margin-top:0;">{{index $.T "save"}}</button>
+                  <button type="button" class="btn btn-danger btn-sm" onclick="closeAllEditRows()" style="margin-top:0;">{{index $.T "cancel"}}</button>
                 </div>
               </form>
             </div>
@@ -1177,7 +1257,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
           <li>{{index .T "subs_empty_step3"}}</li>
         </ol>
         <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
-          <a href="/search" id="subs-empty-go-search" style="display:inline-block;padding:7px 16px;border-radius:8px;background:var(--accent);color:#fff;font-size:13px;text-decoration:none;">{{index .T "subs_empty_go_search"}}</a>
+          <a href="/search" id="subs-empty-go-search" class="btn btn-primary">{{index .T "subs_empty_go_search"}}</a>
           <span class="hint" style="margin:0;">{{index .T "subs_empty_manual_hint"}}</span>
         </div>
       </div>
@@ -1237,7 +1317,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
                 html+='<tr style="border-bottom:1px solid #e8ecf1;">';
                 html+='<td style="padding:3px 6px;max-width:400px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;" title="'+escHTML(it.hash||'')+'">'+escHTML(display)+'</td>'; // escHTML: titles contain & and may contain < or quotes
                 html+='<td style="padding:3px 6px;text-align:right;">';
-                html+='<button data-hash="'+escHTML(it.hash)+'" data-sub="'+escHTML(subKey)+'" onclick="removeCacheHash(this)" style="padding:1px 6px;font-size:10px;margin:0;background:var(--danger);">{{ico "close"}}</button>';
+                html+='<button class="btn btn-icon btn-danger btn-xs" data-hash="'+escHTML(it.hash)+'" data-sub="'+escHTML(subKey)+'" onclick="removeCacheHash(this)">{{ico "close"}}</button>';
                 html+='</td></tr>';
               });
               html+='</table>';
@@ -1300,7 +1380,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
       {{if .HasAgent}}<div style="margin-top:10px;">
         <form action="/subs/run" method="post">
           <input name="rss_url" placeholder="{{index .T "sub_rss_ph"}}" style="width:auto;min-width:300px;display:inline;">
-          <button type="submit" style="margin-top:0;">{{index .T "sub_run"}}</button>
+          <button type="submit" class="btn btn-primary" style="margin-top:0;">{{index .T "sub_run"}}</button>
         </form>
       </div>{{end}}
     </div>
@@ -1325,7 +1405,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
           <option value="3">{{index .T "clear_failed"}}</option>
           <option value="2">{{index .T "clear_all"}}</option>
         </select>
-        <button type="submit" style="margin-top:0;padding:6px 12px;font-size:13px;">{{index .T "execute"}}</button>
+        <button type="submit" class="btn btn-primary" style="margin-top:0;">{{index .T "execute"}}</button>
       </form>
       <table class="tbl" id="task-table">
         <thead><tr><th>{{index .T "name"}}</th><th>{{index .T "size"}}</th><th style="width:60px;">%</th><th style="width:40px;"></th></tr></thead>
@@ -1334,7 +1414,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
           <td title="{{.InfoHash}}">{{.Name}}</td>
           <td>{{.Size}}</td>
           <td>{{printf "%.0f" .Percent}}%</td>
-          <td><button onclick="copyTaskURL('{{.URL}}')" style="padding:2px 6px;font-size:10px;margin:0;" title="{{index $.T "copy_link_title"}}">{{ico "copy"}}</button></td>
+          <td><button class="btn btn-icon btn-neutral btn-sm" onclick="copyTaskURL('{{.URL}}')" title="{{index $.T "copy_link_title"}}">{{ico "copy"}}</button></td>
         </tr>{{end}}{{else}}<tr><td colspan="4" class="hint" id="task-empty-hint">{{index .T "no_tasks"}}</td></tr>{{end}}
         </tbody>
       </table>
@@ -1386,7 +1466,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
               '<td title="'+t.info_hash+'">'+t.name+'</td>'+
               '<td>'+t.size+'</td>'+
               '<td>'+t.percent.toFixed(0)+'%</td>'+
-              '<td><button onclick="copyTaskURL(\''+t.url+'\')" style="padding:2px 6px;font-size:10px;margin:0;" title="'+'{{index .T "copy_link_title"}}'+'">'+ICO('copy')+'</button></td>'+
+              '<td><button class="btn btn-icon btn-neutral btn-sm" onclick="copyTaskURL(\''+t.url+'\')" title="'+'{{index .T "copy_link_title"}}'+'">'+ICO('copy')+'</button></td>'+
               '</tr>';
           }).join('');
           // Re-count
@@ -1471,7 +1551,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
     <div class="card panel">
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;">
         <h2 style="margin:0;">{{index .T "indexer_search"}}</h2>
-        <button type="button" onclick="clearSearch()" style="margin:0;padding:4px 12px;font-size:12px;background:var(--accent-2);" title="{{index .T "search_refresh"}}">{{index .T "search_refresh"}}</button>
+        <button type="button" class="btn btn-secondary btn-sm" onclick="clearSearch()" style="margin:0;" title="{{index .T "search_refresh"}}">{{index .T "search_refresh"}}</button>
       </div>
       <form action="/search" method="post" id="search-form" autocomplete="off">
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;">
@@ -1482,7 +1562,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
                new search starts with the same column sort. -->
           <input type="hidden" name="sort" id="search-sort" value="{{.SearchSort}}">
           <input type="hidden" name="sortdir" id="search-sortdir" value="{{.SearchSortDir}}">
-          <button type="submit" style="margin-top:0;white-space:nowrap;">{{index .T "search_btn"}}</button>
+          <button type="submit" class="btn btn-primary" style="margin-top:0;white-space:nowrap;">{{index .T "search_btn"}}</button>
         </div>
         {{if .IndexerList}}
         <div style="margin-top:8px;display:flex;flex-wrap:wrap;gap:4px;align-items:center;">
@@ -1515,15 +1595,15 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
       <div id="search-results-wrap" style="margin-top:16px;display:none;">
         <div id="batch-bar" style="display:flex;align-items:center;gap:10px;margin-bottom:8px;flex-wrap:wrap;">
           <span id="batch-count" style="font-size:12px;color:var(--muted);">{{index .T "batch_none_selected"}}</span>
-          <button type="button" id="batch-add-btn" onclick="addSelectedTasks()" disabled
-            style="margin:0;padding:4px 14px;font-size:12px;background:var(--accent-2);opacity:.5;">{{index .T "batch_add_btn"}}</button>
+          <button type="button" id="batch-add-btn" class="btn btn-primary btn-sm" onclick="addSelectedTasks()" disabled
+            style="margin:0;">{{index .T "batch_add_btn"}}</button>
         </div>
         <table class="tbl" id="search-results"><thead><tr><th>#</th><th class="sort-th" data-sort="name" onclick="clickSortHeader('name')" title="{{index .T "sort_cycle_hint"}}">{{index .T "name"}}<span class="sort-arrow" data-sort-arrow="name"></span></th><th class="sort-th" data-sort="size" onclick="clickSortHeader('size')" title="{{index .T "sort_cycle_hint"}}">{{index .T "size"}}<span class="sort-arrow" data-sort-arrow="size"></span></th><th class="sort-th" data-sort="seeds" onclick="clickSortHeader('seeds')" title="{{index .T "sort_cycle_hint"}}">{{index .T "col_seeds"}}<span class="sort-arrow" data-sort-arrow="seeds"></span></th><th class="sort-th" data-sort="date" onclick="clickSortHeader('date')" title="{{index .T "sort_cycle_hint"}}">{{index .T "date_label"}}<span class="sort-arrow" data-sort-arrow="date"></span></th><th class="sort-th" data-sort="indexer" onclick="clickSortHeader('indexer')" title="{{index .T "sort_cycle_hint"}}">{{index .T "indexer_label"}}<span class="sort-arrow" data-sort-arrow="indexer"></span></th><th style="width:30px;text-align:center;"><input type="checkbox" id="select-all-results" title="{{index .T "select_all"}}" onchange="toggleSelectAllResults(this.checked)" style="cursor:pointer;"></th></tr></thead><tbody></tbody></table>
       <div id="pagination-bar" style="display:flex;justify-content:center;align-items:center;gap:4px;margin-top:14px;flex-wrap:wrap;"></div>
       </div>
       <div id="search-errors-sync">{{if .SearchErrors}}{{range $id, $err := .SearchErrors}}<div style="padding:4px 8px;margin:2px 0;background:#fef2f2;color:#991b1b;border-radius:6px;word-break:break-all;">{{ico "warning"}}{{$err}}</div>{{end}}{{end}}</div>
       <!-- saved searches -->
-      {{if .SavedSearches}}<div style="margin-top:16px;padding-top:12px;border-top:1px solid var(--line);"><h3 style="margin:0 0 8px;">{{index .T "saved_searches_title"}}</h3>{{range .SavedSearches}}<div style="display:flex;align-items:center;gap:8px;padding:4px 0;font-size:13px;"><span style="flex:1;">{{ico "search"}}{{.Query}}</span><form action="/search" method="post" class="search-replay-form" style="display:inline;"><input type="hidden" name="q" value="{{.Query}}"><input type="hidden" name="sort" value="{{.Sort}}"><button type="submit" style="padding:2px 8px;font-size:11px;margin:0;">{{index $.T "search_btn_sm"}}</button></form><form action="/search" method="post" style="display:inline;"><input type="hidden" name="action" value="unsubscribe"><input type="hidden" name="id" value="{{.ID}}"><button type="submit" style="padding:2px 8px;font-size:11px;margin:0;background:var(--danger);">{{index $.T "delete_btn"}}</button></form></div>{{end}}</div>{{end}}
+      {{if .SavedSearches}}<div style="margin-top:16px;padding-top:12px;border-top:1px solid var(--line);"><h3 style="margin:0 0 8px;">{{index .T "saved_searches_title"}}</h3>{{range .SavedSearches}}<div style="display:flex;align-items:center;gap:8px;padding:4px 0;font-size:13px;"><span style="flex:1;">{{ico "search"}}{{.Query}}</span><form action="/search" method="post" class="search-replay-form" style="display:inline;"><input type="hidden" name="q" value="{{.Query}}"><input type="hidden" name="sort" value="{{.Sort}}"><button type="submit" class="btn btn-primary btn-xs" style="margin:0;">{{index $.T "search_btn_sm"}}</button></form><form action="/search" method="post" style="display:inline;"><input type="hidden" name="action" value="unsubscribe"><input type="hidden" name="id" value="{{.ID}}"><button type="submit" class="btn btn-danger btn-xs" style="margin:0;">{{index $.T "delete_btn"}}</button></form></div>{{end}}</div>{{end}}
     </div>
     <script type="application/json" id="search-payload">{{.SearchPayloadJSON}}</script>
     <script>
@@ -2105,8 +2185,11 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
     function updateChipBarFromFilters(){
       var bar=document.getElementById('group-chip-bar');if(!bar)return;
       var set=activeRSSFilters.map(function(t){return t.toLowerCase();});
-      bar.querySelectorAll('span[data-filter]:not([data-filter=""])').forEach(function(c){var a=set.indexOf(c.getAttribute('data-filter').toLowerCase())!==-1;c.style.background=a?'var(--accent)':'var(--bg)';c.style.color=a?'#fff':'';c.style.borderColor=a?'var(--accent)':'var(--line)';});
-      var all=bar.querySelector('span[data-filter=""]');if(all){all.style.background=activeRSSFilters.length?'var(--bg)':'var(--accent)';all.style.color=activeRSSFilters.length?'':'#fff';}
+      bar.querySelectorAll('span[data-filter]').forEach(function(c){
+        var f=c.getAttribute('data-filter');
+        var a=f===''?!activeRSSFilters.length:set.indexOf(f.toLowerCase())!==-1;
+        c.classList.toggle('active',a);
+      });
       var kw=document.getElementById('search-keyword');if(kw)kw.value=buildGroupKeyword();
     }
     // keywordGroups splits a keyword string into whitespace-separated groups
@@ -2134,7 +2217,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
     function keywordQuote(t){var needsQuote=/[\s"]/.test(t);return needsQuote?'"'+t.replace(/\\/g,'\\\\').replace(/"/g,'\\"')+'"':t;}
     function buildGroupKeyword(){
       var bar=document.getElementById('group-chip-bar');if(!bar)return activeRSSFilters.join(' ');
-      var grp={};bar.querySelectorAll('span[data-cat]').forEach(function(c){if(c.style.background==='var(--accent)'||c.style.background==='rgb(59,130,246)'){var t=c.getAttribute('data-filter');var g=c.getAttribute('data-cat');if(t&&g){if(!grp[g])grp[g]=[];if(grp[g].indexOf(t)===-1)grp[g].push(t);}}});
+      var grp={};bar.querySelectorAll('span[data-cat]').forEach(function(c){if(c.classList.contains('active')){var t=c.getAttribute('data-filter');var g=c.getAttribute('data-cat');if(t&&g){if(!grp[g])grp[g]=[];if(grp[g].indexOf(t)===-1)grp[g].push(t);}}});
       var parts=[];for(var g in grp){parts.push(g+':'+grp[g].map(keywordQuote).join('|'));}return parts.join(' ');
     }
     function extractSeason(text){
@@ -2206,12 +2289,12 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
     }
 
     function renderChipBar(container,table,groups,catMap,rssQuery){
-      var bar=document.createElement('div');bar.id='group-chip-bar';bar.style.cssText='display:flex;flex-direction:column;gap:5px;margin-bottom:10px;';
+      var bar=document.createElement('div');bar.id='group-chip-bar';bar.className='filter-bar';
       var kwEl=document.getElementById('search-keyword');var hasKw=kwEl&&kwEl.value.trim()!=='';var akw=kwEl?kwEl.value.trim().toLowerCase():'';var akwSet=[];if(akw){var ps=keywordGroups(akw);ps.forEach(function(p){var ci=p.indexOf(':');if(ci>0){p.substring(ci+1).split('|').forEach(function(t){akwSet.push(t);});}else{akwSet.push(p);}});}
       if(hasKw){activeRSSFilters=[];keywordGroups(kwEl.value.trim()).forEach(function(p){var ci=p.indexOf(':');if(ci>0)p=p.substring(ci+1);p.split('|').forEach(function(t){if(t)activeRSSFilters.push(t);});});updateRSSFilterTags(activeRSSFilters);}
-      function mkChip(t,f,isA){var c=document.createElement('span');c.textContent=t;c.setAttribute('data-filter',f);c.style.cssText='padding:3px 10px;border-radius:12px;font-size:11px;white-space:nowrap;cursor:pointer;background:'+(isA?'var(--accent)':'var(--bg)')+';color:'+(isA?'#fff':'')+';border:1px solid '+(isA?'var(--accent)':'var(--line)');return c;}
-      var top=document.createElement('div');top.style.cssText='display:flex;flex-wrap:wrap;gap:6px;align-items:center;';top.appendChild(mkChip('全部','',!hasKw));
-      var rss=document.createElement('span');rss.textContent='+ RSS';rss.id='chip-rss-btn';rss.style.cssText='padding:4px 14px;border-radius:14px;background:var(--accent-2);color:#fff;cursor:pointer;font-size:12px;margin-left:auto;';
+      function mkChip(t,f,isA){var c=document.createElement('span');c.textContent=t;c.setAttribute('data-filter',f);c.className='filter-chip'+(isA?' active':'');return c;}
+      var top=document.createElement('div');top.className='filter-row';top.appendChild(mkChip('全部','',!hasKw));
+      var rss=document.createElement('span');rss.textContent='+ RSS';rss.id='chip-rss-btn';rss.className='filter-chip filter-chip-rss';
       rss.onclick=function(){
         var q=rssQuery||'';
         var u='/rss/search?q='+encodeURIComponent(q);
@@ -2228,7 +2311,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
       var cats={},co=[],cl={group:'{{index .T "chip_group"}}',source:'{{index .T "chip_source"}}',codec:'{{index .T "chip_codec"}}',resolution:'{{index .T "chip_resolution"}}',language:'{{index .T "chip_language"}}',container:'{{index .T "chip_container"}}',season:'{{index .T "chip_season"}}',other:'{{index .T "chip_other"}}'};
       groups.forEach(function(g){var ck;if(catMap&&catMap[g])ck=catMap[g];else{var cl2=classifyTag(g);if(!cl2)return;ck=cl2.cat;}if(!cats[ck]){cats[ck]={label:cl[ck]||ck,tags:[],key:ck};co.push(ck);}cats[ck].tags.push(g);});
       co.forEach(function(ck){
-        var cat=cats[ck];var row=document.createElement('div');row.style.cssText='display:flex;flex-wrap:wrap;gap:4px;align-items:center;';var lbl=document.createElement('span');lbl.style.cssText='font-size:10px;color:var(--muted);margin-right:2px;white-space:nowrap;opacity:0.7;cursor:pointer;';row.appendChild(lbl);
+        var cat=cats[ck];var row=document.createElement('div');row.className='filter-row';var lbl=document.createElement('span');lbl.style.cssText='font-size:10px;color:var(--muted);margin-right:2px;white-space:nowrap;opacity:0.7;cursor:pointer;';row.appendChild(lbl);
         // A category starts collapsed except 字幕组. It stays expanded while it
         // holds a selected tag, and a manual expand/collapse survives chip-bar
         // rebuilds through expandedChipCats.
@@ -2250,7 +2333,28 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
         cat.tags.forEach(function(g){var ia=akwSet.indexOf(g.toLowerCase())!==-1;var c=mkChip(g,g,ia);c.setAttribute('data-cat',ck);(cwrap?cwrap:row).appendChild(c);});
         bar.appendChild(row);
       });
-      bar.addEventListener('click',function(e){if(e.target.id==='chip-rss-btn')return;if(e.target.tagName!=='SPAN')return;var f=e.target.getAttribute('data-filter');if(f===undefined||f===null)return;if(f===''){var ha=false;bar.querySelectorAll('span:not(#chip-rss-btn):not([data-filter=""])').forEach(function(c){if(c.style.background==='var(--accent)'||c.style.background==='rgb(59,130,246)')ha=true;});bar.querySelectorAll('span:not(#chip-rss-btn)').forEach(function(c){c.style.background='var(--bg)';c.style.color='';c.style.borderColor='var(--line)';});e.target.style.background='var(--accent)';e.target.style.color='#fff';e.target.style.borderColor='var(--accent)';updateRSSFilterTags([]);var ke2=document.getElementById('search-keyword');if(ke2)ke2.value='';}else{var ia=e.target.style.background==='var(--accent)'||e.target.style.background==='rgb(59,130,246)';if(ia){e.target.style.background='var(--bg)';e.target.style.color='';e.target.style.borderColor='var(--line)';}else{e.target.style.background='var(--accent)';e.target.style.color='#fff';e.target.style.borderColor='var(--accent)';}var ac=bar.querySelector('span[data-filter=""]');if(ac){ac.style.background='var(--bg)';ac.style.color='';ac.style.borderColor='var(--line)';}var act=[];bar.querySelectorAll('span:not(#chip-rss-btn):not([data-filter=""])').forEach(function(c){if(c.style.background==='var(--accent)'||c.style.background==='rgb(59,130,246)')act.push(c.getAttribute('data-filter'));});if(!act.length&&ac){ac.style.background='var(--accent)';ac.style.color='#fff';ac.style.borderColor='var(--accent)';}updateRSSFilterTags(act);var ke=document.getElementById('search-keyword');if(ke)ke.value=buildGroupKeyword();}});
+      bar.addEventListener('click',function(e){
+        if(e.target.id==='chip-rss-btn')return;
+        if(e.target.tagName!=='SPAN')return;
+        var f=e.target.getAttribute('data-filter');
+        if(f===undefined||f===null)return;
+        if(f===''){
+          bar.querySelectorAll('span[data-filter]').forEach(function(c){c.classList.remove('active');});
+          e.target.classList.add('active');
+          updateRSSFilterTags([]);
+          var ke2=document.getElementById('search-keyword');if(ke2)ke2.value='';
+        }else{
+          e.target.classList.toggle('active');
+          var ac=bar.querySelector('span[data-filter=""]');
+          var act=[];
+          bar.querySelectorAll('span[data-filter]:not([data-filter=""])').forEach(function(c){
+            if(c.classList.contains('active'))act.push(c.getAttribute('data-filter'));
+          });
+          if(ac)ac.classList.toggle('active',!act.length);
+          updateRSSFilterTags(act);
+          var ke=document.getElementById('search-keyword');if(ke)ke.value=buildGroupKeyword();
+        }
+      });
       container.insertBefore(bar,table);
     }
 
@@ -2272,8 +2376,8 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
       .discover-hero h2{font-size:22px;margin:0 0 6px;}
       .discover-hero p{color:var(--muted);font-size:13px;margin:0;}
       .discover-search{display:flex;gap:8px;max-width:560px;margin:0 auto;}
-      .discover-search input{flex:1;font-size:15px;padding:10px 14px;border-radius:10px;}
-      .discover-search button{padding:10px 24px;font-size:14px;border-radius:10px;margin:0;}
+      .discover-search input{flex:1;height:44px;font-size:15px;padding:10px 14px;border-radius:10px;}
+      .discover-search button{height:44px;min-height:44px;padding:10px 24px;font-size:14px;border-radius:10px;margin:0;}
       .tmdb-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:14px;margin-top:16px;}
       .tmdb-card{cursor:pointer;border-radius:12px;overflow:hidden;background:var(--card);border:1px solid var(--line);transition:all .2s;position:relative;}
       .tmdb-card:hover{transform:translateY(-4px);box-shadow:0 8px 24px rgba(0,0,0,.12);border-color:var(--accent);}
@@ -2285,29 +2389,32 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
       .tmdb-card-title{font-size:13px;font-weight:600;color:#fff;line-height:1.3;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;text-shadow:0 1px 2px rgba(0,0,0,.5);}
       .tmdb-card-year{font-size:11px;color:rgba(255,255,255,.75);margin-top:2px;}
       .tmdb-card-type{position:absolute;top:8px;right:8px;background:rgba(0,0,0,.55);color:#fff;font-size:10px;padding:2px 8px;border-radius:10px;}
-      .search-tabs{display:flex;gap:0;margin:16px 0 0;border-bottom:2px solid var(--line);}
-      .search-tab{padding:10px 24px;cursor:pointer;font-size:14px;font-weight:500;color:var(--muted);border-bottom:2px solid transparent;margin-bottom:-2px;transition:.2s;}
-      .search-tab:hover{color:var(--text);}
-      .search-tab.active{color:var(--accent);border-bottom-color:var(--accent);}
+      .search-tabs{display:flex;align-items:center;gap:4px;width:fit-content;max-width:100%;margin:16px 0 0;padding:4px;background:rgba(255,255,255,.56);border:1px solid var(--line);border-radius:12px;box-shadow:0 1px 2px rgba(16,24,40,.03);}
+      .search-tab{display:inline-flex;align-items:center;gap:5px;padding:7px 16px;border-radius:9px;font-size:13px;font-weight:500;color:var(--muted);cursor:pointer;transition:background .15s var(--ease),color .15s var(--ease),box-shadow .15s var(--ease);}
+      .search-tab .ico-inline{width:15px;height:15px;margin-right:0;vertical-align:middle;}
+      .search-tab:hover{background:rgba(255,255,255,.72);color:var(--btn-secondary-fg);}
+      .search-tab.active{background:#fff;color:#0d7191;font-weight:600;box-shadow:0 1px 3px rgba(16,24,40,.08),0 3px 8px rgba(18,134,164,.08);}
       .season-select{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;}
-      .season-chip{padding:6px 16px;border-radius:22px;font-size:13px;cursor:pointer;border:1px solid var(--line);background:var(--bg);transition:.2s;user-select:none;}
-      .season-chip:hover{border-color:var(--accent);color:var(--accent);}
-      .season-chip.active{background:var(--accent);color:#fff;border-color:var(--accent);}
+      .season-chip{padding:6px 14px;border-radius:999px;font-size:13px;cursor:pointer;border:1px solid var(--btn-line);background:rgba(255,255,255,.62);color:var(--muted);transition:background .15s var(--ease),color .15s var(--ease),border-color .15s var(--ease),box-shadow .15s var(--ease);user-select:none;}
+      .season-chip:hover{border-color:rgba(18,134,164,.30);color:var(--btn-secondary-fg);background:#fff;}
+      .season-chip.active{background:var(--btn-secondary-bg);color:var(--btn-secondary-fg);border-color:var(--btn-secondary-line);font-weight:600;box-shadow:inset 0 0 0 1px rgba(18,134,164,.06);}
       .search-step{display:none;animation:fadeIn .25s ease;}
       .search-step.active{display:block;}
       @keyframes fadeIn{from{opacity:0;transform:translateY(8px);}to{opacity:1;transform:translateY(0);}}
       .confirm-bar{display:flex;align-items:center;gap:12px;padding:12px 16px;background:var(--bg);border-radius:12px;margin-top:14px;border:1px solid var(--line);}
       .confirm-bar .sel-title{font-weight:600;font-size:15px;flex:1;display:flex;align-items:center;gap:8px;}
       .confirm-bar .sel-poster{width:40px;height:56px;border-radius:6px;object-fit:cover;}
-      .back-to-top{position:fixed;bottom:24px;right:24px;width:44px;height:44px;border-radius:50%;background:var(--accent);color:#fff;border:none;cursor:pointer;box-shadow:0 4px 16px rgba(0,0,0,.15);display:none;align-items:center;justify-content:center;font-size:20px;z-index:100;transition:all .2s;}
-      .back-to-top:hover{transform:translateY(-2px);box-shadow:0 6px 20px rgba(0,0,0,.2);}
+      .back-to-top{position:fixed;bottom:24px;right:24px;width:44px;height:44px;min-height:0;margin:0;padding:0;gap:0;line-height:1;border-radius:50%;background:rgba(255,255,255,.92);color:var(--btn-primary-end);border:1px solid rgba(15,127,155,.18);cursor:pointer;box-shadow:0 8px 22px rgba(16,112,138,.16);display:none;align-items:center;justify-content:center;font-size:19px;font-weight:600;z-index:100;transition:transform .16s var(--ease),box-shadow .16s var(--ease),background .16s var(--ease),color .16s var(--ease);}
+      .back-to-top:hover{transform:translateY(-2px);background:linear-gradient(135deg,var(--btn-primary-start) 0%,var(--btn-primary-end) 100%);color:#fff;box-shadow:0 12px 26px rgba(16,112,138,.24);}
+      .back-to-top:active{transform:scale(.95);}
       .back-to-top.show{display:flex;}
       /* detail modal */
       .detail-overlay{position:fixed;inset:0;z-index:200;background:rgba(0,0,0,.75);overflow-y:auto;display:flex;align-items:flex-start;justify-content:center;padding:24px 0;animation:fadeIn .2s ease;scrollbar-width:none;-ms-overflow-style:none;}
       .detail-overlay::-webkit-scrollbar{display:none;}
       .detail-card{position:relative;width:min(780px,94vw);background:var(--card);border-radius:16px;overflow:hidden;display:flex;flex-direction:column;box-shadow:0 20px 60px rgba(0,0,0,.35);margin:0 auto;}
-      .detail-close{position:absolute;top:12px;right:12px;z-index:10;width:36px;height:36px;border-radius:50%;background:rgba(0,0,0,.45);color:#fff;border:none;font-size:22px;cursor:pointer;display:flex;align-items:center;justify-content:center;transition:.2s;}
-      .detail-close:hover{background:rgba(0,0,0,.7);}
+      .detail-close{position:absolute;top:12px;right:12px;z-index:10;width:36px;height:36px;min-height:0;margin:0;padding:0;gap:0;line-height:1;border-radius:50%;background:rgba(255,255,255,.92);color:#40566b;border:1px solid rgba(255,255,255,.72);font-size:22px;font-weight:500;cursor:pointer;display:flex;align-items:center;justify-content:center;box-shadow:0 4px 14px rgba(15,23,42,.14);transition:background .16s var(--ease),color .16s var(--ease),transform .16s var(--ease),box-shadow .16s var(--ease);}
+      .detail-close:hover{background:var(--btn-secondary-bg);color:var(--btn-secondary-fg);transform:scale(1.04);box-shadow:0 6px 18px rgba(15,23,42,.18);}
+      .detail-close:active{transform:scale(.95);}
       .detail-backdrop-wrap{position:relative;width:100%;height:200px;overflow:hidden;flex-shrink:0;background:linear-gradient(135deg,#1e293b,#0f172a);}
       .detail-backdrop-img{width:100%;height:100%;object-fit:cover;opacity:.55;}
       .detail-body{display:flex;gap:20px;padding:0 24px 24px;margin-top:-60px;position:relative;z-index:2;}
@@ -2319,12 +2426,12 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
       .trending-filters{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:10px 0 12px;}
       .trending-filters-label{font-size:11px;color:var(--muted);margin-right:2px;}
       .genre-chip{
-        padding:3px 12px;border-radius:14px;font-size:12px;cursor:pointer;
-        background:var(--bg);border:1px solid var(--line);color:var(--muted);
-        transition:background .12s,color .12s,border-color .12s;user-select:none;
+        padding:4px 12px;border-radius:999px;font-size:12px;line-height:1.35;cursor:pointer;
+        background:rgba(255,255,255,.62);border:1px solid var(--btn-line);color:var(--muted);
+        transition:background .15s var(--ease),color .15s var(--ease),border-color .15s var(--ease),box-shadow .15s var(--ease);user-select:none;
       }
-      .genre-chip:hover{border-color:var(--accent);color:var(--accent);}
-      .genre-chip.active{background:var(--accent);border-color:var(--accent);color:#fff;}
+      .genre-chip:hover{border-color:rgba(18,134,164,.30);color:var(--btn-secondary-fg);background:#fff;}
+      .genre-chip.active{background:var(--btn-secondary-bg);border-color:var(--btn-secondary-line);color:var(--btn-secondary-fg);font-weight:600;box-shadow:inset 0 0 0 1px rgba(18,134,164,.06);}
       .detail-info-col{flex:1;min-width:0;padding-top:60px;}
       .detail-info-col h2{margin:0 0 4px;font-size:22px;line-height:1.3;}
       .detail-info-col .detail-orig{font-size:13px;color:var(--muted);margin-bottom:6px;}
@@ -2337,12 +2444,11 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
       .detail-season-wrap{margin:10px 0;}
       .detail-season-wrap label{font-size:13px;color:var(--muted);display:block;margin-bottom:6px;}
       .detail-actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:4px;}
-      .detail-actions button{padding:10px 22px;font-size:14px;border-radius:10px;}
+      .detail-actions button{margin-top:0;}
       @media(max-width:600px){.detail-body{flex-direction:column;align-items:center;margin-top:-40px;padding:0 16px 16px;}.detail-info-col{padding-top:10px;}.detail-poster-img{width:100px;height:150px;}.detail-backdrop-wrap{height:140px;}}
       .tmdb-key-guide{max-width:640px;margin:20px auto 0;padding:18px 20px;border:1px solid var(--line);border-radius:12px;background:var(--card);}
       .tmdb-key-guide h3{font-size:16px;margin:0 0 8px;}
       .tmdb-key-guide .tmdb-key-steps{margin:0 0 14px;padding-left:20px;font-size:13px;line-height:1.9;}
-      .tmdb-key-guide a.tmdb-key-go{display:inline-block;padding:7px 16px;border-radius:8px;background:var(--accent);color:#fff;font-size:13px;text-decoration:none;}
     </style>
     <!-- TMDB setup guide. Shown when no key is saved, or switched to the
          invalid-key wording by showTMDBKeyGuide(true) when TMDB rejects the key. -->
@@ -2359,7 +2465,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
         <li>{{index .T "tmdb_guide_step3"}}</li>
       </ol>
       <div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap;">
-        <a href="/settings#tmdb" class="tmdb-key-go">{{index .T "tmdb_guide_go_settings"}}</a>
+        <a href="/settings#tmdb" class="btn btn-primary">{{index .T "tmdb_guide_go_settings"}}</a>
         <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener" style="font-size:12px;color:var(--accent);">{{index .T "tmdb_guide_get_key"}}</a>
       </div>
     </div>
@@ -2370,7 +2476,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
     </div>
     <div class="discover-search">
       <input type="text" id="tmdb-query" placeholder="{{index .T "discover_search_ph"}}" autofocus>
-      <button onclick="doTMDBSearch()" style="background:var(--accent);">{{index .T "discover_search_btn"}}</button>
+      <button class="btn btn-primary" onclick="doTMDBSearch()">{{index .T "discover_search_btn"}}</button>
     </div>
     <div id="tmdb-status" style="text-align:center;margin-top:8px;font-size:12px;color:var(--muted);min-height:20px;"></div>
 
@@ -2418,7 +2524,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
         <div style="grid-column:1/-1;text-align:center;padding:30px;color:var(--muted);">{{icoSpin}}</div>
       </div>
       <div style="text-align:center;margin-top:14px;" id="trending-more-wrap">
-        <button id="btn-trending-more" onclick="loadMoreTrending()" style="padding:8px 28px;font-size:13px;border-radius:20px;background:var(--bg);border:1px solid var(--line);cursor:pointer;display:none;color:var(--accent);">{{ico "download"}}{{index .T "trending_more"}}</button>
+        <button id="btn-trending-more" class="btn btn-secondary btn-pill" onclick="loadMoreTrending()" style="display:none;">{{ico "download"}}{{index .T "trending_more"}}</button>
       </div>
     </div>
     </div>
@@ -2426,22 +2532,22 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
     <div id="step-season" class="search-step">
       <div class="confirm-bar">
         <span class="sel-title" id="sel-title"></span>
-        <button onclick="backToTMDB()" style="margin:0;padding:6px 14px;font-size:12px;background:#6b7280;border-radius:8px;">&larr; {{index .T "discover_back"}}</button>
+        <button class="btn btn-neutral btn-sm" onclick="backToTMDB()" style="margin:0;">&larr; {{index .T "discover_back"}}</button>
       </div>
       <div style="margin-top:10px;font-size:13px;color:var(--muted);">{{index .T "discover_season_hint"}}</div>
       <div class="season-select" id="season-list"></div>
-      <button id="btn-confirm-tv" onclick="confirmTVSearch()" style="margin-top:14px;padding:10px 24px;font-size:14px;background:var(--accent);border-radius:10px;">{{ico "search"}}{{index .T "discover_search_series"}}</button>
+      <button id="btn-confirm-tv" class="btn btn-primary btn-lg" onclick="confirmTVSearch()" style="margin-top:14px;">{{ico "search"}}{{index .T "discover_search_series"}}</button>
     </div>
 
     <div id="step-confirm" class="search-step">
       <div class="confirm-bar">
         <span class="sel-title" id="confirm-title"></span>
-        <button onclick="backToTMDB()" style="margin:0;padding:6px 14px;font-size:12px;background:#6b7280;border-radius:8px;">&larr; {{index .T "discover_choose_again"}}</button>
+        <button class="btn btn-neutral btn-sm" onclick="backToTMDB()" style="margin:0;">&larr; {{index .T "discover_choose_again"}}</button>
       </div>
       <div id="confirm-query" style="margin-top:10px;font-size:13px;color:var(--muted);"></div>
       <div style="display:flex;gap:10px;margin-top:14px;flex-wrap:wrap;">
-        <button onclick="doAggregatedSearch()" style="padding:10px 24px;font-size:14px;background:var(--accent);border-radius:10px;">{{ico "download"}}{{index .T "discover_aggregate"}}</button>
-        <button onclick="doAggregatedSearchRSS()" style="padding:10px 24px;font-size:14px;background:var(--accent-2);border-radius:10px;">{{ico "book"}}{{index .T "discover_subscribe"}}</button>
+        <button class="btn btn-primary btn-lg" onclick="doAggregatedSearch()">{{ico "download"}}{{index .T "discover_aggregate"}}</button>
+        <button class="btn btn-secondary btn-lg" onclick="doAggregatedSearchRSS()">{{ico "book"}}{{index .T "discover_subscribe"}}</button>
       </div>
     </div>
 
@@ -2469,7 +2575,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
               <div class="season-select" id="detail-season-list"></div>
             </div>
             <div class="detail-actions">
-              <button onclick="detailGetResources()" style="background:var(--accent);color:#fff;">{{ico "download"}}{{index .T "discover_get_resources"}}</button>
+              <button class="btn btn-primary btn-lg" onclick="detailGetResources()">{{ico "download"}}{{index .T "discover_get_resources"}}</button>
             </div>
           </div>
         </div>
@@ -2923,8 +3029,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
       <h3 style="margin:0 0 8px;">{{ico "user"}}{{index .T "about_author_title"}}</h3>
       <p style="font-size:13px;line-height:1.8;margin:0 0 10px;">{{index .T "about_author_desc"}}</p>
       <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;font-size:13px;">
-        <a href="https://www8ld.com/" target="_blank" rel="noopener"
-           style="display:inline-flex;align-items:center;gap:6px;padding:6px 14px;border-radius:8px;background:var(--accent);color:#fff;text-decoration:none;font-weight:600;">
+        <a href="https://www8ld.com/" target="_blank" rel="noopener" class="btn btn-primary">
           {{ico "external"}}{{index .T "about_author_site"}}
         </a>
         <a href="https://github.com/lingeringdawn" target="_blank" rel="noopener">GitHub</a>
@@ -2997,16 +3102,17 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
         if(!tbl||!tbl.querySelector('tbody tr')){bar.innerHTML='';return;}
         if(totalPages<=1){bar.innerHTML='<span style="font-size:11px;color:var(--muted);">{{index .T "page_total"}}</span>'.replace('%d',searchTotal);return;}
         var html='';
-        html+='<button onclick="goToPage('+(currentPage-1)+')" '+(currentPage<=1?'disabled':'')+' style="padding:4px 10px;font-size:12px;margin:0;">{{index .T "page_prev"}}</button>';
+        html+='<button class="btn btn-neutral btn-sm btn-pagination" onclick="goToPage('+(currentPage-1)+')" '+(currentPage<=1?'disabled':'')+'>{{index .T "page_prev"}}</button>';
         var start=Math.max(1,currentPage-2);
         var end=Math.min(totalPages,currentPage+2);
-        if(start>1){html+='<button onclick="goToPage(1)" style="padding:4px 8px;font-size:12px;margin:0;">1</button>';if(start>2)html+='<span style="padding:0 2px;">…</span>';}
+        if(start>1){html+='<button class="btn btn-neutral btn-sm btn-pagination" onclick="goToPage(1)">1</button>';if(start>2)html+='<span class="page-ellipsis">…</span>';}
         for(var i=start;i<=end;i++){
-          html+='<button onclick="goToPage('+i+')" '+(i===currentPage?'disabled style="padding:4px 8px;font-size:12px;margin:0;font-weight:bold;background:var(--accent);"':'style="padding:4px 8px;font-size:12px;margin:0;"')+'>'+i+'</button>';
+          var isCurrent=i===currentPage;
+          html+='<button class="btn btn-sm btn-pagination '+(isCurrent?'btn-secondary is-current':'btn-neutral')+'" onclick="goToPage('+i+')" '+(isCurrent?'disabled aria-current="page"':'')+'>'+i+'</button>';
         }
-        if(end<totalPages){if(end<totalPages-1)html+='<span style="padding:0 2px;">…</span>';html+='<button onclick="goToPage('+totalPages+')" style="padding:4px 8px;font-size:12px;margin:0;">'+totalPages+'</button>';}
-        html+='<button onclick="goToPage('+(currentPage+1)+')" '+(currentPage>=totalPages?'disabled':'')+' style="padding:4px 10px;font-size:12px;margin:0;">{{index .T "page_next"}}</button>';
-        html+=' <span style="font-size:11px;color:var(--muted);margin-left:8px;">{{index .T "page_total"}}</span>'.replace('%d',searchTotal);
+        if(end<totalPages){if(end<totalPages-1)html+='<span class="page-ellipsis">…</span>';html+='<button class="btn btn-neutral btn-sm btn-pagination" onclick="goToPage('+totalPages+')">'+totalPages+'</button>';}
+        html+='<button class="btn btn-neutral btn-sm btn-pagination" onclick="goToPage('+(currentPage+1)+')" '+(currentPage>=totalPages?'disabled':'')+'>{{index .T "page_next"}}</button>';
+        html+=' <span class="page-total">{{index .T "page_total"}}</span>'.replace('%d',searchTotal);
         bar.innerHTML=html;
       }
 
@@ -3030,7 +3136,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
         var label=document.getElementById('batch-count');
         if(label)label.textContent = n ? '{{index .T "batch_selected"}}'.replace('%d', n) : '{{index .T "batch_none_selected"}}';
         var btn=document.getElementById('batch-add-btn');
-        if(btn){btn.disabled = n===0; btn.style.opacity = n===0 ? '.5' : '1';}
+        if(btn){btn.disabled = n===0;}
         var all=document.getElementById('select-all-results');
         if(all){
           all.checked = n>0 && n===boxes.length;
@@ -3114,7 +3220,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
         }
         document.getElementById('g-modal-body').innerHTML=body+subdirHTML;
         var btns=document.getElementById('g-modal-btns');
-        btns.innerHTML='<button onclick="browseCallback(\''+pid+'\')" style="margin:0;padding:6px 16px;background:var(--accent-2);">{{index $.T "select_current_dir"}}</button><button onclick="closeModal()" style="margin:0;padding:6px 16px;background:var(--danger);">{{index $.T "close_btn"}}</button>';
+        btns.innerHTML='<button class="btn btn-primary" onclick="browseCallback(\''+pid+'\')" style="margin:0;">{{index $.T "select_current_dir"}}</button><button class="btn btn-neutral" onclick="closeModal()" style="margin:0;">{{index $.T "close_btn"}}</button>';
         document.getElementById('g-modal').style.display='flex';
       }
     </script>
@@ -3152,8 +3258,8 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
             {{if eq .Status "failed"}}<div style="font-size:10px;color:var(--muted);max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="{{.LastError}}">{{.LastError}}</div>{{end}}
           </td>
           <td style="white-space:nowrap;">
-            <button onclick="jkTestIndexer('{{.ID}}',this)" style="padding:2px 6px;font-size:11px;margin:0;margin-right:2px;background:var(--accent-2);" title="{{index $.T "idx_test_btn"}}">{{index $.T "idx_test_btn"}}</button>
-            <button onclick="jkDeactivate('{{.ID}}')" style="padding:2px 6px;font-size:11px;margin:0;background:var(--danger);" title="{{index $.T "remove"}}">−</button>
+            <button class="btn btn-secondary btn-xs" onclick="jkTestIndexer('{{.ID}}',this)" style="margin:0 2px 0 0;" title="{{index $.T "idx_test_btn"}}">{{index $.T "idx_test_btn"}}</button>
+            <button class="btn btn-icon btn-danger btn-xs" onclick="jkDeactivate('{{.ID}}')" title="{{index $.T "remove"}}">−</button>
           </td>
         </tr>{{end}}
         </tbody>
@@ -3167,7 +3273,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
     <div class="card panel" style="margin-top:16px;">
       <h2>{{index .T "idx_lib_jackett"}} (<span id="jk-count">…</span>) 
         <span id="jk-batch-btn"></span>
-        <button onclick="showJKAddModal()" id="jk-add-btn" style="margin:0 0 0 8px;padding:4px 12px;font-size:12px;background:var(--accent-2);">{{index .T "jk_add_lib"}}</button>
+        <button class="btn btn-primary btn-sm" onclick="showJKAddModal()" id="jk-add-btn" style="margin:0 0 0 8px;">{{index .T "jk_add_lib"}}</button>
       </h2>
       <div id="jk-content"><span class="hint">{{icoSpin}}</span></div>
     </div>
@@ -3208,14 +3314,14 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
           h+='<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">';
           h+='<span style="font-size:13px;color:var(--accent-2);font-weight:600;">● {{index .T "jk_connected"}}</span>';
           h+='<code style="font-size:12px;background:var(--bg);padding:2px 8px;border-radius:6px;">'+ (info&&info.url ? info.url : '{{.JackettURL}}') +'</code>';
-          h+='<button type="button" onclick="jkDiscover()" style="margin:0;padding:4px 12px;font-size:12px;background:var(--accent-2);">{{index .T "jk_redetect"}}</button>';
+          h+='<button type="button" class="btn btn-secondary btn-sm" onclick="jkDiscover()" style="margin:0;">{{index .T "jk_redetect"}}</button>';
           h+='<a href="/settings" style="font-size:12px;color:var(--accent);">{{index .T "jk_edit_manual"}}</a>';
           h+='</div>';
         } else {
           h+='<div class="hint" style="margin-bottom:10px;">{{index .T "jk_not_configured_hint"}}</div>';
           h+='<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">';
-          h+='<button type="button" id="jk-detect-btn" onclick="jkDiscover()" style="margin:0;padding:6px 14px;font-size:13px;background:var(--accent-2);">{{index .T "jk_detect_btn"}}</button>';
-          h+='<a href="/settings#jackett" style="display:inline-block;padding:6px 14px;border-radius:8px;background:var(--accent);color:#fff;font-size:13px;text-decoration:none;">{{index .T "jk_go_settings_install"}}</a>';
+          h+='<button type="button" id="jk-detect-btn" class="btn btn-primary" onclick="jkDiscover()" style="margin:0;">{{index .T "jk_detect_btn"}}</button>';
+            h+='<a href="/settings#jackett" class="btn btn-secondary btn-sm">{{index .T "jk_go_settings_install"}}</a>';
           h+='</div>';
         }
         h+='<div id="jk-setup-result" style="margin-top:10px;font-size:12px;"></div>';
@@ -3286,13 +3392,13 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
             if(isActive){
               h+='<span style="font-size:11px;color:var(--accent-2);" title="{{index .T "idx_jk_activated"}}">{{index .T "idx_activated"}}</span> ';
             }else{
-              h+='<button onclick="jkActivate(\''+x.id+'\')" style="padding:2px 6px;font-size:11px;margin:0;background:var(--accent);" title="{{index .T "idx_activate_hint"}}">+</button> ';
+              h+='<button class="btn btn-icon btn-secondary btn-xs" onclick="jkActivate(\''+x.id+'\')" title="{{index .T "idx_activate_hint"}}">+</button> ';
             }
-            h+='<button onclick="jkRemoveFromJackett(\''+x.id+'\',\''+x.name.replace(/'/g,"\\'")+'\')" style="padding:2px 6px;font-size:10px;margin:0 0 0 2px;background:var(--danger);" title="{{index .T "idx_jk_delete_hint"}}">{{ico "close"}}</button>';
+            h+='<button class="btn btn-icon btn-danger btn-xs" onclick="jkRemoveFromJackett(\''+x.id+'\',\''+x.name.replace(/'/g,"\\'")+'\')" style="margin:0 0 0 2px;" title="{{index .T "idx_jk_delete_hint"}}">{{ico "close"}}</button>';
             h+='</td></tr>';
           });
           h+='</tbody></table>';
-          document.getElementById('jk-batch-btn').innerHTML='<button onclick="jkActivateSelected()" style="margin:0 0 0 12px;padding:4px 12px;font-size:12px;background:var(--accent);">{{index .T "idx_batch_add"}}</button>';
+          document.getElementById('jk-batch-btn').innerHTML='<button class="btn btn-primary btn-sm" onclick="jkActivateSelected()" style="margin:0 0 0 12px;">{{index .T "idx_batch_add"}}</button>';
           ct.innerHTML=h;
         }catch(e){
           ct.innerHTML='<div class="hint" style="color:var(--danger);">'+ICO('close')+' '+escHTML(e.message)+'</div>';
@@ -3310,7 +3416,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
         showModal('{{index .T "jk_add_lib"}}',
           '<div style="margin-bottom:10px;"><input id="jk-add-filter" placeholder="{{index .T "jk_search_ph"}}" style="width:100%;padding:8px;" oninput="filterJKAddList()" autofocus></div>'+ 
           '<div id="jk-add-list" style="max-height:50vh;overflow-y:auto;">{{icoSpin}}</div>',
-          [{text:'{{index .T "close_btn"}}',cls:'var(--danger)',cb:function(){closeModal()}}]);
+          [{text:'{{index .T "close_btn"}}',cls:'btn-neutral',cb:function(){closeModal()}}]);
         try{
           var r=await fetch('/indexers/jackett/all');
           var j=await r.json();
@@ -3376,7 +3482,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
         if(x.configured){
           h += '<span style="font-size:11px;color:var(--muted);">{{index .T "configured"}}</span>';
         }else{
-          h += '<button data-jk-add="'+x.id+'" style="padding:2px 8px;font-size:11px;margin:0;background:var(--accent-2);">{{index .T "add"}}</button>';
+          h += '<button class="btn btn-secondary btn-xs" data-jk-add="'+x.id+'" style="margin:0;">{{index .T "add"}}</button>';
         }
         h += '</td></tr>';
         return h;
@@ -3407,8 +3513,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
         jkAddRendered += slice.length;
 
         if(jkAddRendered < visible.length){
-          footer.innerHTML = '<button id="jk-add-more" style="margin:0;padding:4px 14px;font-size:12px;'
-            + 'background:var(--bg);color:var(--accent-2);border:1px solid var(--line);">'
+          footer.innerHTML = '<button id="jk-add-more" class="btn btn-neutral btn-sm" style="margin:0;">'
             + '{{index .T "loading"}} (' + jkAddRendered + '/' + visible.length + ')</button>';
           var more = document.getElementById('jk-add-more');
           if(more){ more.onclick = function(){ more.disabled = true; more.textContent = '…'; renderJKAddList(); }; }
@@ -3436,8 +3541,8 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
               btn.removeAttribute('data-jk-add');
               btn.onclick = null;
               btn.textContent = '{{index .T "configured"}}';
-              btn.style.background = 'transparent';
-              btn.style.color = 'var(--muted)';
+              btn.className = 'btn btn-xs btn-configured';
+              btn.disabled = true;
             }
           }else{
             if(btn){btn.disabled = false; btn.textContent = '{{index .T "add"}}';}
@@ -3467,7 +3572,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
       async function jkDeactivate(id){
         var row=document.getElementById('jk-row-'+id);
         if(row){row.style.opacity='1';var td=row.querySelectorAll('td');
-          if(td.length>=6)td[5].innerHTML='<button onclick="jkActivate(\''+escHTML(id)+'\')" style="padding:2px 6px;font-size:11px;margin:0;background:var(--accent);">+</button>';
+          if(td.length>=6)td[5].innerHTML='<button class="btn btn-icon btn-secondary btn-xs" onclick="jkActivate(\''+escHTML(id)+'\')">+</button>';
           if(td.length>=1)td[0].innerHTML='<input type="checkbox" name="jk_ids" value="'+escHTML(id)+'" style="width:auto;margin:0;">';}
         await apiPost('jk_deactivate',{id});
         location.reload();
@@ -3498,7 +3603,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
           <span style="font-weight:400;font-size:13px;margin-left:8px;">
             {{if .LoggedIn}}<span style="color:var(--accent-2);">{{index .T "connected"}}</span>{{else}}<span style="color:var(--danger);">{{index .T "disconnected"}}</span>{{end}}
           </span>
-          <button id="test115-btn" style="margin:0 0 0 8px;padding:2px 10px;font-size:12px;background:var(--accent-2);" onclick="test115()">{{index .T "test_conn"}}</button>
+          <button id="test115-btn" class="btn btn-secondary btn-sm" style="margin:0 0 0 8px;" onclick="test115()">{{index .T "test_conn"}}</button>
           <span id="test115-result" style="font-size:12px;margin-left:6px;"></span>
         </h3>
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;">
@@ -3506,8 +3611,8 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
             <label>{{index .T "cookies_label"}}</label>
             <input name="cookies" form="frm-cookies" type="password" autocomplete="off" placeholder="{{index .T "cookies_ph"}}" value="">
           </div>
-          <button type="submit" form="frm-cookies" style="margin-top:0;">{{index .T "update_cookies"}}</button>
-          <button type="button" id="qr-login-btn" onclick="startQRLogin()" style="margin-top:0;padding:8px 14px;background:var(--accent-2);color:#fff;border-radius:10px;font-size:14px;border:none;cursor:pointer;">{{index .T "qr_login"}}</button>
+          <button type="submit" class="btn btn-primary" form="frm-cookies" style="margin-top:0;">{{index .T "update_cookies"}}</button>
+          <button type="button" id="qr-login-btn" class="btn btn-secondary" onclick="startQRLogin()" style="margin-top:0;">{{index .T "qr_login"}}</button>
         </div>
         <form id="frm-cookies" action="/login/cookies" method="post" style="display:none;"></form>
         <div id="qr-box" style="margin-top:10px;text-align:center;display:none;">
@@ -3630,10 +3735,10 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
             h+=w.enabled?'<span class="badge badge-running" style="font-size:10px;">{{index .T "enabled"}}</span>'
                         :'<span class="badge" style="font-size:10px;opacity:.6;">{{index .T "disabled"}}</span>';
             h+='<span style="flex:1;"></span>';
-            h+='<button type="button" onclick="webhookEdit(\''+w.id+'\')" style="margin:0;padding:3px 10px;font-size:11px;">{{index .T "webhook_edit"}}</button>';
-            h+='<button type="button" onclick="webhookToggle(\''+w.id+'\','+(w.enabled?'false':'true')+')" style="margin:0 0 0 4px;padding:3px 10px;font-size:11px;">'+(w.enabled?'{{index .T "disable"}}':'{{index .T "enable"}}')+'</button>';
-            h+='<button type="button" onclick="webhookTest(\''+w.id+'\')" style="margin:0 0 0 4px;padding:3px 10px;font-size:11px;background:var(--accent-2);">{{index .T "webhook_test"}}</button>';
-            h+='<button type="button" onclick="webhookDelete(\''+w.id+'\')" style="margin:0 0 0 4px;padding:3px 10px;font-size:11px;background:var(--danger);">{{index .T "webhook_delete"}}</button>';
+            h+='<button type="button" class="btn btn-neutral btn-xs" onclick="webhookEdit(\''+w.id+'\')" style="margin:0;">{{index .T "webhook_edit"}}</button>';
+            h+='<button type="button" class="btn btn-neutral btn-xs" onclick="webhookToggle(\''+w.id+'\','+(w.enabled?'false':'true')+')" style="margin:0 0 0 4px;">'+(w.enabled?'{{index .T "disable"}}':'{{index .T "enable"}}')+'</button>';
+            h+='<button type="button" class="btn btn-secondary btn-xs" onclick="webhookTest(\''+w.id+'\')" style="margin:0 0 0 4px;">{{index .T "webhook_test"}}</button>';
+            h+='<button type="button" class="btn btn-danger btn-xs" onclick="webhookDelete(\''+w.id+'\')" style="margin:0 0 0 4px;">{{index .T "webhook_delete"}}</button>';
             h+='</div>';
             h+='<div style="font-size:11px;color:var(--muted);margin-top:4px;word-break:break-all;">'+escHTML(w.url)+'</div>';
             if(w.events&&w.events.length){
@@ -3695,8 +3800,8 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
             +'<div style="margin-top:10px;"><label>{{index .T "webhook_events"}}</label><div style="margin-top:4px;">'+webhookEventCheckboxes(w.events)+'</div>'
             +'<div class="hint" style="font-size:11px;">{{index .T "webhook_events_all"}}</div></div>';
           showModal(action==='add'?'{{index .T "webhook_add"}}':'{{index .T "webhook_edit"}}', h,
-            [{text:'{{index .T "webhook_cancel"}}',cls:'var(--danger)',cb:function(){closeModal()}},
-             {text:'{{index .T "webhook_save"}}',cls:'var(--accent-2)',cb:function(){webhookSubmit(action,id);}}]);
+            [{text:'{{index .T "webhook_cancel"}}',cls:'btn-neutral',cb:function(){closeModal()}},
+             {text:'{{index .T "webhook_save"}}',cls:'btn-primary',cb:function(){webhookSubmit(action,id);}}]);
           webhookKindChanged();
         }
 
@@ -3833,7 +3938,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
             h+='</div>';
           }
           if(!usable&&env.can_install){
-            h+='<button type="button" id="jk-deps-btn" onclick="jkInstallDeps()" style="margin:8px 0 0;padding:5px 12px;font-size:12px;background:var(--accent);">{{index .T "jk_env_install_deps"}}</button>';
+            h+='<button type="button" id="jk-deps-btn" class="btn btn-primary btn-sm" onclick="jkInstallDeps()" style="margin:8px 0 0;">{{index .T "jk_env_install_deps"}}</button>';
           }else if(!usable){
             h+='<div class="hint" style="margin-top:8px;">{{index .T "jk_env_manual_hint"}}</div>';
           }
@@ -3947,7 +4052,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
             var h=jkEnvLine('{{index .T "jk_installed_ver"}}', st.installed||'{{index .T "jk_ver_unknown"}}', !!st.installed);
             h+=jkEnvLine('{{index .T "jk_latest_ver"}}', st.latest||'?', true);
             if(st.has_update){
-              h+='<div style="margin-top:8px;"><button type="button" id="jk-update-btn" onclick="jkDoUpdate()" style="margin:0;padding:5px 12px;font-size:12px;background:var(--accent);">{{index .T "jk_update_btn"}}</button></div>';
+              h+='<div style="margin-top:8px;"><button type="button" id="jk-update-btn" class="btn btn-primary btn-sm" onclick="jkDoUpdate()" style="margin:0;">{{index .T "jk_update_btn"}}</button></div>';
             }else{
               h+='<div class="hint" style="margin-top:6px;">{{index .T "jk_up_to_date"}}</div>';
             }
@@ -3973,7 +4078,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
             }
             // A stopped instance stays stopped: the user decides when to start it.
             if(j.ok&&j.was_running&&out){
-              out.innerHTML+='<div style="margin-top:8px;"><button type="button" onclick="jkStart()" style="margin:0;padding:5px 12px;font-size:12px;background:var(--accent-2);">{{index .T "jk_start_btn"}}</button></div>';
+              out.innerHTML+='<div style="margin-top:8px;"><button type="button" class="btn btn-secondary btn-sm" onclick="jkStart()" style="margin:0;">{{index .T "jk_start_btn"}}</button></div>';
             }
           }catch(e){
             if(out) out.innerHTML='<span style="color:var(--danger);">'+ICO('close')+' '+escHTML(e.message)+'</span>';
@@ -3999,7 +4104,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
             var r=await fetch('/settings/check-update');
             var j=await r.json();
             if(j.has_update){
-              sp.innerHTML='{{index .T "update_new_found"}}'.replace('%s','<b>'+escHTML(j.latest)+'</b>').replace('%s','<b>'+escHTML(j.current)+'</b>')+' <button type="button" id="do-update-btn" onclick="doUpdate()" style="margin:0 0 0 8px;padding:4px 10px;font-size:12px;background:var(--accent);">{{index .T "update_do_btn"}}</button>';
+              sp.innerHTML='{{index .T "update_new_found"}}'.replace('%s','<b>'+escHTML(j.latest)+'</b>').replace('%s','<b>'+escHTML(j.current)+'</b>')+' <button type="button" id="do-update-btn" class="btn btn-primary btn-sm" onclick="doUpdate()" style="margin:0 0 0 8px;">{{index .T "update_do_btn"}}</button>';
               sp.style.color='var(--accent-2)';
             }else if(j.latest){
               sp.innerHTML='{{ico "check"}}{{index .T "update_already_latest"}} ('+escHTML(j.latest)+')';sp.style.color='var(--accent-2)';
@@ -4050,7 +4155,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
             </div>
           </div>
           <div class="settings-system-actions">
-            <button type="button" id="check-update-btn" onclick="checkUpdate()" style="background:var(--accent-2);">{{index .T "update_check_btn"}}</button>
+            <button type="button" id="check-update-btn" class="btn btn-secondary" onclick="checkUpdate()">{{index .T "update_check_btn"}}</button>
             <span id="update-status" class="settings-update-status"></span>
             <label class="switch">
               <input type="checkbox" name="auto_update" value="1" style="width:auto;margin:0;"{{if .AutoUpdate}} checked{{end}}>{{index .T "update_auto_label"}}
@@ -4122,8 +4227,8 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
           <div class="hint" style="margin-bottom:10px;">{{index .T "webhook_hint"}}</div>
           <div id="webhook-list"><span class="hint">{{icoSpin}}</span></div>
           <div style="margin-top:10px;">
-            <button type="button" onclick="webhookAdd()" style="margin:0;padding:5px 12px;font-size:12px;background:var(--accent-2);">{{index .T "webhook_add"}}</button>
-            <button type="button" onclick="webhookAddWework()" style="margin:0 0 0 6px;padding:5px 12px;font-size:12px;background:var(--bg);color:var(--accent-2);border:1px solid var(--line);">{{index .T "webhook_add_wework"}}</button>
+            <button type="button" class="btn btn-secondary btn-sm" onclick="webhookAdd()" style="margin:0;">{{index .T "webhook_add"}}</button>
+            <button type="button" class="btn btn-neutral btn-sm" onclick="webhookAddWework()" style="margin:0 0 0 6px;">{{index .T "webhook_add_wework"}}</button>
           </div>
           <div class="hint" style="margin-top:10px;font-size:11px;">{{index .T "webhook_signature_doc"}}</div>
           <div id="webhook-msg" style="font-size:12px;margin-top:8px;"></div>
@@ -4172,7 +4277,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
               <label>Jackett API Key</label>
               <div style="display:flex;align-items:center;gap:0;">
                 <input name="jackett_apikey" placeholder="API Key" value="{{.JackettAPIKey}}" style="flex:1;">
-                <button type="button" id="jk-test-btn" style="margin:0 0 0 6px;padding:2px 10px;font-size:12px;background:var(--accent-2);" onclick="testJackett()">{{index .T "jk_test_btn"}}</button>
+                <button type="button" id="jk-test-btn" class="btn btn-secondary btn-sm" style="margin:0 0 0 6px;" onclick="testJackett()">{{index .T "jk_test_btn"}}</button>
               </div>
               <span id="jk-test-result" style="font-size:12px;"></span>
             </div>
@@ -4185,12 +4290,12 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
           <!-- Managed-install controls -->
           <div id="jk-managed-panel" style="margin-top:14px;padding-top:12px;border-top:1px solid var(--line);{{if ne .JackettMode "managed"}}display:none;{{end}}">
             <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px;">
-              <button type="button" onclick="jkCheckEnv()" style="margin:0;padding:5px 12px;font-size:12px;background:var(--bg);color:var(--accent-2);border:1px solid var(--line);">{{index .T "jk_env_refresh"}}</button>
-              <button type="button" onclick="jkCheckUpdate()" style="margin:0;padding:5px 12px;font-size:12px;background:var(--bg);color:var(--accent-2);border:1px solid var(--line);">{{index .T "jk_update_check_btn"}}</button>
+              <button type="button" class="btn btn-neutral btn-sm" onclick="jkCheckEnv()" style="margin:0;">{{index .T "jk_env_refresh"}}</button>
+              <button type="button" class="btn btn-neutral btn-sm" onclick="jkCheckUpdate()" style="margin:0;">{{index .T "jk_update_check_btn"}}</button>
               {{if .JackettInstalled}}
-              <button type="button" id="jk-uninstall-btn" onclick="jkUninstall()" style="margin:0;padding:5px 12px;font-size:12px;background:var(--danger);">{{index .T "jk_uninstall_btn"}}</button>
+              <button type="button" id="jk-uninstall-btn" class="btn btn-danger btn-sm" onclick="jkUninstall()" style="margin:0;">{{index .T "jk_uninstall_btn"}}</button>
               {{else}}
-              <button type="button" id="jk-install-btn" onclick="jkInstall()" style="margin:0;padding:5px 12px;font-size:12px;background:var(--accent);">{{index .T "jk_install_btn"}}</button>
+              <button type="button" id="jk-install-btn" class="btn btn-primary btn-sm" onclick="jkInstall()" style="margin:0;">{{index .T "jk_install_btn"}}</button>
               {{end}}
             </div>
 
@@ -4225,7 +4330,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
 
         <div class="settings-footer">
           <div class="hint">{{index .T "db_path"}}: {{.Settings.DatabasePath}}</div>
-          <button type="button" onclick="restartServer()" style="background:var(--danger);">{{index .T "restart_service_btn"}}</button>
+          <button type="button" class="btn btn-danger" onclick="restartServer()">{{index .T "restart_service_btn"}}</button>
         </div>
       </form>
     </div>
@@ -4286,21 +4391,21 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
     <div style="background:#fff;border-radius:16px;padding:24px;width:92%;max-width:600px;max-height:85vh;overflow-y:auto;box-shadow:0 12px 40px rgba(0,0,0,.2);" onclick="event.stopPropagation()">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;">
         <h3 style="margin:0;">{{index .T "add_rss_sub_title"}}</h3>
-        <button onclick="document.getElementById('sub-form').style.display='none'" style="background:none;border:none;font-size:20px;cursor:pointer;padding:0;color:var(--muted);">×</button>
+        <button class="btn btn-icon btn-ghost btn-sm" onclick="document.getElementById('sub-form').style.display='none'">×</button>
       </div>
       <form action="/search/subscribe" method="post">
         <input type="hidden" name="query" id="sub-query">
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;">
           <div style="flex:2;min-width:120px;"><label style="font-size:12px;">{{index .T "sub_name_label"}}</label><input name="name" id="sub-name" placeholder="{{index .T "add_sub_name_ph"}}" style="font-size:13px;"></div>
           <div style="flex:2;min-width:160px;"><label style="font-size:12px;">{{index .T "rss_addr_label"}}</label><input name="url" id="sub-url" placeholder="{{index .T "add_sub_url_ph"}}" style="font-size:13px;"></div>
-          <div style="flex:1;min-width:200px;"><label style="font-size:12px;">{{index .T "dir_id_opt"}} / {{index .T "subdir_opt"}}</label><div style="display:flex;gap:4px;"><input name="cid" id="sub-cid" placeholder="cid" style="font-size:13px;flex:1;"><input name="savepath" placeholder="{{index .T "subdir_opt"}}" style="font-size:13px;flex:1;"><button type="button" onclick="browseDirsFor('sub-cid')" title="{{index .T "browse_btn"}}" style="font-size:13px;padding:4px 8px;margin:0;background:var(--bg);border:1px solid var(--line);border-radius:6px;cursor:pointer;color:var(--text);">{{index .T "browse_btn"}}</button></div></div>
+          <div style="flex:1;min-width:200px;"><label style="font-size:12px;">{{index .T "dir_id_opt"}} / {{index .T "subdir_opt"}}</label><div style="display:flex;gap:4px;"><input name="cid" id="sub-cid" placeholder="cid" style="font-size:13px;flex:1;"><input name="savepath" placeholder="{{index .T "subdir_opt"}}" style="font-size:13px;flex:1;"><button type="button" class="btn btn-neutral btn-sm" onclick="browseDirsFor('sub-cid')" title="{{index .T "browse_btn"}}" style="margin:0;">{{index .T "browse_btn"}}</button></div></div>
         </div>
         <!-- Says what can go in the address field, because "just a feed URL" is
              not the constraint the caller runs into: the feed itself has to carry
              a magnet or torrent link per entry. -->
         <div class="hint" style="margin-top:8px;font-size:11px;line-height:1.6;">{{index .T "sub_form_hint"}}</div>
         <div style="margin-top:10px;text-align:right;">
-          <button type="submit" style="margin-top:0;background:var(--accent-2);">{{index .T "add_sub_btn"}}</button>
+          <button type="submit" class="btn btn-primary" style="margin-top:0;">{{index .T "add_sub_btn"}}</button>
         </div>
       </form>
     </div>
@@ -4321,10 +4426,9 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
       document.getElementById('g-modal-body').innerHTML=body;
       var btns=document.getElementById('g-modal-btns');
       btns.innerHTML='';
-      (buttons||[{text:'{{index .T "confirm_btn"}}',cls:'',cb:function(){closeModal()}}]).forEach(function(b){
+      (buttons||[{text:'{{index .T "confirm_btn"}}',cls:'btn-primary',cb:function(){closeModal()}}]).forEach(function(b){
         var btn=document.createElement('button');
-        btn.textContent=b.text;btn.style.margin='0';btn.style.padding='6px 16px';
-        if(b.cls)btn.style.background=b.cls;
+        btn.textContent=b.text;btn.className='btn '+(b.cls||'btn-neutral');btn.style.margin='0';
         if(b.id)btn.id=b.id;
         btn.onclick=function(){if(b.cb)b.cb();};
         btns.appendChild(btn);
@@ -4332,9 +4436,9 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
       document.getElementById('g-modal').style.display='flex';
     }
     function closeModal(){document.getElementById('g-modal').style.display='none';modalCb=null;}
-    function alertModal(msg){showModal('',escHTML(msg),[{text:'OK',cls:'var(--accent)',cb:function(){closeModal()}}]);}
-    async function confirmAsync(msg){return new Promise(function(resolve){showModal('',escHTML(msg),[{text:'Cancel',cls:'var(--danger)',cb:function(){closeModal();resolve(false);}},{text:'OK',cls:'var(--accent)',cb:function(){closeModal();resolve(true);}}]);});}
-    async function promptModal(title,label,defaultValue){return new Promise(function(resolve){var dv=(defaultValue||'').replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;');var body='<div style="margin-bottom:6px;font-size:13px;color:var(--muted);">'+label+'</div><input id="g-modal-input" style="width:100%;padding:8px;border:1px solid var(--line);border-radius:6px;font-size:14px;box-sizing:border-box;" value="'+dv+'" onkeydown="if(event.key===&quot;Enter&quot;)document.getElementById(&quot;g-modal-btn-ok&quot;).click()" autofocus>';showModal(title,body,[{text:'Cancel',cls:'var(--danger)',cb:function(){closeModal();resolve(null);}},{text:'OK',cls:'var(--accent)',id:'g-modal-btn-ok',cb:function(){var v=document.getElementById('g-modal-input').value.trim();closeModal();resolve(v);}}]);});}
+    function alertModal(msg){showModal('',escHTML(msg),[{text:'OK',cls:'btn-primary',cb:function(){closeModal()}}]);}
+    async function confirmAsync(msg){return new Promise(function(resolve){showModal('',escHTML(msg),[{text:'Cancel',cls:'btn-neutral',cb:function(){closeModal();resolve(false);}},{text:'OK',cls:'btn-primary',cb:function(){closeModal();resolve(true);}}]);});}
+    async function promptModal(title,label,defaultValue){return new Promise(function(resolve){var dv=(defaultValue||'').replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;');var body='<div style="margin-bottom:6px;font-size:13px;color:var(--muted);">'+label+'</div><input id="g-modal-input" style="width:100%;padding:8px;border:1px solid var(--line);border-radius:6px;font-size:14px;box-sizing:border-box;" value="'+dv+'" onkeydown="if(event.key===&quot;Enter&quot;)document.getElementById(&quot;g-modal-btn-ok&quot;).click()" autofocus>';showModal(title,body,[{text:'Cancel',cls:'btn-neutral',cb:function(){closeModal();resolve(null);}},{text:'OK',cls:'btn-primary',id:'g-modal-btn-ok',cb:function(){var v=document.getElementById('g-modal-input').value.trim();closeModal();resolve(v);}}]);});}
     function submitConfirm(form,msg){if(event)event.preventDefault();confirmAsync(msg).then(function(ok){if(ok)form.submit();});}
     async function fsApi(endpoint,body){var r=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(body)});var t=await r.text();try{return JSON.parse(t);}catch(e){return{status:'error',message:t}}}
     async function fsRename(id,name){var nn=await promptModal('{{index .T "rename"}}','{{index .T "new_name"}}:',name);if(!nn||nn===name)return;var r=await fsApi('/api/fs/rename',{id:id,name:nn});if(r.status==='ok')location.reload();else alertModal(r.message||'Error');}

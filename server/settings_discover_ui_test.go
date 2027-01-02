@@ -22,7 +22,6 @@ func TestSettingsFloatingSaveButtonAndSystemLayout(t *testing.T) {
 		`class="settings-field settings-field-password"`,
 		`class="settings-field settings-field-timezone"`,
 		`class="settings-system-actions"`,
-		`class="settings-system-actions"`,
 		`class="settings-footer"`,
 	} {
 		if !strings.Contains(src, want) {
