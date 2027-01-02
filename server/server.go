@@ -122,6 +122,13 @@ type Server struct {
 	httpClientsMu sync.Mutex
 	httpClients   map[string]*http.Client
 
+	// searchJobs holds running and recently finished interactive searches. The
+	// browser polls /search/progress for live per-indexer state and the final
+	// result payload; finished jobs expire so large result sets are not kept
+	// forever.
+	searchJobsMu sync.Mutex
+	searchJobs   map[string]*searchJob
+
 	// cfgMu guards the connection settings mutated by the settings page.
 	cfgMu sync.RWMutex
 }
@@ -2056,6 +2063,8 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/settings/check-update", s.authCheck(s.handleCheckUpdate))
 	mux.HandleFunc("/settings/update", s.authCheck(s.handleDoUpdate))
 	mux.HandleFunc("/search", s.authCheck(s.handleSearch))
+	mux.HandleFunc("/search/start", s.authCheck(s.handleSearchStart))
+	mux.HandleFunc("/search/progress", s.authCheck(s.handleSearchProgress))
 	mux.HandleFunc("/discover", s.authCheck(s.handleDiscover))
 	mux.HandleFunc("/indexers", s.authCheck(s.handleIndexers))
 	mux.HandleFunc("/indexers/jackett", s.authCheck(s.handleJackettList))
@@ -4776,6 +4785,11 @@ func (s *Server) handleDiscover(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 	data := s.pageData("", "")
 	data.Page = "search"
+	if q := strings.TrimSpace(r.URL.Query().Get("q")); q != "" {
+		// /discover and saved-search links can land here with a query already
+		// filled in; the client starts the asynchronous search when requested.
+		data.SearchQuery = q
+	}
 	ws := s.loadWebSettings()
 	pageSize := ws.PageSize
 	if pageSize <= 0 {
@@ -4860,93 +4874,22 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		// upstream used to stall a search that only wanted acgrip. Without a
 		// selection the aggregate result is filtered to the activated set, as
 		// before.
-		se := indexer.SearchAllErrors{Errors: make(map[string]string)}
-		outcome := s.searchJackettSelected(selectedIDs, q, 0)
-		for id, msg := range outcome.Errors {
-			se.Errors[id] = msg
-		}
 		selectedLower := make(map[string]bool, len(selectedIDs))
 		for _, id := range selectedIDs {
 			selectedLower[strings.ToLower(id)] = true
-		}
-		for _, r := range outcome.Results {
-			trackerLower := strings.ToLower(r.Tracker)
-			// With no explicit selection, only activated indexers are used.
-			if len(selectedLower) == 0 {
-				if !jackettActiveSet[trackerLower] {
-					continue
-				}
-			} else if !selectedLower[trackerLower] {
-				continue
-			}
-			pubDate, parsedDate := parseJackettDate(r.PublishDate)
-			dateFmt := ""
-			if parsedDate {
-				dateFmt = pubDate.Format("2006-01-02 15:04")
-			} else {
-				dateFmt = formatJackettDate(r.PublishDate)
-			}
-			se.Results = append(se.Results, indexer.SearchResult{
-				Title:       r.Title,
-				MagnetURL:   r.MagnetURI,
-				PageURL:     r.Link,
-				Size:        r.Size,
-				SizeFmt:     formatSize(r.Size),
-				DateFmt:     dateFmt,
-				Seeders:     r.Seeders,
-				Leechers:    r.Peers,
-				IndexerID:   r.Tracker,
-				IndexerName: r.TrackerName,
-				PublishDate: pubDate,
-			})
 		}
 		data.SearchQuery = q
 		data.SearchKeyword = keyword
 		data.SearchSort = sortBy
 		data.SearchSortDir = sortDir
 		data.SearchIndexers = indexers
-		data.SearchErrors = se.Errors
-
-		// Drop results whose title does not contain the query before anything
-		// else looks at them, so paging, counts and tags all describe the same
-		// set the user sees.
-		if ws.filterSearchTitle() {
-			before := len(se.Results)
-			se.Results = applyTitleFilter(se.Results, q)
-			if dropped := before - len(se.Results); dropped > 0 {
-				log.Printf("[search] title filter dropped %d/%d results for %q", dropped, before, q)
-			}
-		}
-
-		// Deduplicate and derive the group once. Everything after this — column
-		// sorting, keyword filtering, paging — is done by the browser on the
-		// complete result set embedded in the page (see search_payload.go), so
-		// there is no shared server-side cache and no global lock to contend on.
-		results := dedupSlice(se.Results)
-		for i := range results {
-			if results[i].Group == "" {
-				if raw, ok := firstBracketContent(results[i].Title); ok {
-					g := strings.TrimSpace(raw)
-					if isValidGroup(g) {
-						results[i].Group = g
-					}
-				}
-			}
-		}
-
 		data.PageSize = pageSize
-		allTags, allGroups := collectSearchFacets(results)
-		data.SearchPayloadJSON = buildSearchPayloadJSON(searchPayload{
-			Query:     q,
-			Keyword:   keyword,
-			Sort:      sortBy,
-			SortDir:   sortDir,
-			PageSize:  pageSize,
-			Indexers:  indexers,
-			AllTags:   allTags,
-			AllGroups: allGroups,
-			Results:   searchItems(results),
-		})
+		payload, searchErrors := buildSearchPayloadFromOutcome(
+			q, keyword, sortBy, sortDir, pageSize, indexers,
+			selectedLower, jackettActiveSet, s.searchJackettSelected(selectedIDs, q, 0), ws.filterSearchTitle(),
+		)
+		data.SearchErrors = searchErrors
+		data.SearchPayloadJSON = buildSearchPayloadJSON(payload)
 	}
 	data.PageSize = pageSize
 	dashboardTemplate.Execute(w, data)

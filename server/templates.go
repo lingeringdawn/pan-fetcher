@@ -1421,6 +1421,20 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
         </div>
         {{end}}
       </form>
+      <!-- Live progress for the asynchronous search. Hidden until a search
+           starts; populated with DOM APIs so indexer names/errors are never
+           interpreted as HTML. -->
+      <div id="search-progress" style="display:none;margin-top:12px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+          <div id="search-progress-text" style="font-size:13px;font-weight:600;"></div>
+          <div id="search-progress-meta" style="font-size:12px;color:var(--muted);"></div>
+        </div>
+        <div style="height:8px;background:var(--line);border-radius:6px;margin-top:8px;overflow:hidden;">
+          <div id="search-progress-bar" style="height:100%;width:0%;background:var(--accent);transition:width .2s ease;border-radius:6px;"></div>
+        </div>
+        <div id="search-progress-list" style="display:flex;flex-wrap:wrap;gap:4px;margin-top:8px;font-size:11px;"></div>
+      </div>
+      <div id="search-errors"></div>
       <!-- Result rows, chips and paging are rendered by the browser-side search
            cache. The server only embeds the full result set once (#search-payload). -->
       <div id="search-results-wrap" style="margin-top:16px;display:none;">
@@ -1432,9 +1446,9 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
         <table class="tbl" id="search-results"><thead><tr><th>#</th><th class="sort-th" data-sort="name" onclick="clickSortHeader('name')" title="{{index .T "sort_cycle_hint"}}">{{index .T "name"}}<span class="sort-arrow" data-sort-arrow="name"></span></th><th class="sort-th" data-sort="size" onclick="clickSortHeader('size')" title="{{index .T "sort_cycle_hint"}}">{{index .T "size"}}<span class="sort-arrow" data-sort-arrow="size"></span></th><th class="sort-th" data-sort="seeds" onclick="clickSortHeader('seeds')" title="{{index .T "sort_cycle_hint"}}">{{index .T "col_seeds"}}<span class="sort-arrow" data-sort-arrow="seeds"></span></th><th class="sort-th" data-sort="date" onclick="clickSortHeader('date')" title="{{index .T "sort_cycle_hint"}}">{{index .T "date_label"}}<span class="sort-arrow" data-sort-arrow="date"></span></th><th class="sort-th" data-sort="indexer" onclick="clickSortHeader('indexer')" title="{{index .T "sort_cycle_hint"}}">{{index .T "indexer_label"}}<span class="sort-arrow" data-sort-arrow="indexer"></span></th><th style="width:30px;text-align:center;"><input type="checkbox" id="select-all-results" title="{{index .T "select_all"}}" onchange="toggleSelectAllResults(this.checked)" style="cursor:pointer;"></th></tr></thead><tbody></tbody></table>
       <div id="pagination-bar" style="display:flex;justify-content:center;align-items:center;gap:4px;margin-top:14px;flex-wrap:wrap;"></div>
       </div>
-      {{if .SearchErrors}}{{range $id, $err := .SearchErrors}}<div style="padding:4px 8px;margin:2px 0;background:#fef2f2;color:#991b1b;border-radius:6px;word-break:break-all;">{{ico "warning"}}{{$err}}</div>{{end}}{{end}}
+      <div id="search-errors-sync">{{if .SearchErrors}}{{range $id, $err := .SearchErrors}}<div style="padding:4px 8px;margin:2px 0;background:#fef2f2;color:#991b1b;border-radius:6px;word-break:break-all;">{{ico "warning"}}{{$err}}</div>{{end}}{{end}}</div>
       <!-- saved searches -->
-      {{if .SavedSearches}}<div style="margin-top:16px;padding-top:12px;border-top:1px solid var(--line);"><h3 style="margin:0 0 8px;">{{index .T "saved_searches_title"}}</h3>{{range .SavedSearches}}<div style="display:flex;align-items:center;gap:8px;padding:4px 0;font-size:13px;"><span style="flex:1;">{{ico "search"}}{{.Query}}</span><form action="/search" method="post" style="display:inline;"><input type="hidden" name="q" value="{{.Query}}"><input type="hidden" name="sort" value="{{.Sort}}"><button type="submit" style="padding:2px 8px;font-size:11px;margin:0;">{{index $.T "search_btn_sm"}}</button></form><form action="/search" method="post" style="display:inline;"><input type="hidden" name="action" value="unsubscribe"><input type="hidden" name="id" value="{{.ID}}"><button type="submit" style="padding:2px 8px;font-size:11px;margin:0;background:var(--danger);">{{index $.T "delete_btn"}}</button></form></div>{{end}}</div>{{end}}
+      {{if .SavedSearches}}<div style="margin-top:16px;padding-top:12px;border-top:1px solid var(--line);"><h3 style="margin:0 0 8px;">{{index .T "saved_searches_title"}}</h3>{{range .SavedSearches}}<div style="display:flex;align-items:center;gap:8px;padding:4px 0;font-size:13px;"><span style="flex:1;">{{ico "search"}}{{.Query}}</span><form action="/search" method="post" class="search-replay-form" style="display:inline;"><input type="hidden" name="q" value="{{.Query}}"><input type="hidden" name="sort" value="{{.Sort}}"><button type="submit" style="padding:2px 8px;font-size:11px;margin:0;">{{index $.T "search_btn_sm"}}</button></form><form action="/search" method="post" style="display:inline;"><input type="hidden" name="action" value="unsubscribe"><input type="hidden" name="id" value="{{.ID}}"><button type="submit" style="padding:2px 8px;font-size:11px;margin:0;background:var(--danger);">{{index $.T "delete_btn"}}</button></form></div>{{end}}</div>{{end}}
     </div>
     <script type="application/json" id="search-payload">{{.SearchPayloadJSON}}</script>
     <script>
@@ -1479,8 +1493,232 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
       // Chips (keyword) and column sort are applied locally on the cached result
       // set, so pressing 搜索 after changing only those is instant.
       var cur=searchFormKey();
-      if(searchLoaded&&cur===lastSearchParams){e.preventDefault();filterByChips();}
+      if(searchLoaded&&cur===lastSearchParams){e.preventDefault();filterByChips();return;}
+      // Otherwise run the search asynchronously so the per-indexer progress is
+      // visible while Jackett answers, including broad queries without a result
+      // cap. No-JS browsers still fall back to the plain POST to /search.
+      e.preventDefault();
+      var q=document.getElementById('search-q');
+      if(q&&!q.value.trim()){q.focus();showSearchError(SEARCH_PROGRESS_I18N.needQuery);return;}
+      startAsyncSearch();
     });
+    // Saved searches replay through the same asynchronous flow so progress and
+    // the full (uncapped) result set behave exactly like a fresh search.
+    document.addEventListener('submit',function(e){
+      var form=e.target;
+      if(!form||!form.classList||!form.classList.contains('search-replay-form'))return;
+      e.preventDefault();
+      var q=form.querySelector('input[name="q"]'),s=form.querySelector('input[name="sort"]');
+      var qEl=document.getElementById('search-q');if(qEl&&q)qEl.value=q.value||'';
+      var sEl=document.getElementById('search-sort');if(sEl)sEl.value=s?s.value:'';
+      var sdEl=document.getElementById('search-sortdir');if(sdEl)sdEl.value='';
+      var kw=document.getElementById('search-keyword');if(kw)kw.value='';
+      searchKeyword='';
+      if(typeof updateRSSFilterTags==='function')updateRSSFilterTags([]);
+      var bar=document.getElementById('group-chip-bar');if(bar)bar.remove();
+      var sync=document.getElementById('search-errors-sync');if(sync)sync.style.display='none';
+      if(qEl&&!qEl.value.trim()){qEl.focus();return;}
+      startAsyncSearch();
+    });
+
+    var SEARCH_PROGRESS_I18N={
+      starting:"{{index .T "search_progress_starting"}}",
+      running:"{{index .T "search_progress_running"}}",
+      finalizing:"{{index .T "search_progress_finalizing"}}",
+      done:"{{index .T "search_progress_done"}}",
+      failed:"{{index .T "search_progress_error"}}",
+      results:"{{index .T "search_progress_results"}}",
+      elapsed:"{{index .T "search_progress_elapsed"}}",
+      waiting:"{{index .T "search_progress_waiting"}}",
+      working:"{{index .T "search_progress_working"}}",
+      doneState:"{{index .T "search_progress_done_state"}}",
+      failedState:"{{index .T "search_progress_failed"}}",
+      count:"{{index .T "search_progress_count"}}",
+      needQuery:"{{index .T "enter_search_kw"}}",
+      noIndexers:"{{index .T "search_no_indexers"}}",
+      jobMissing:"{{index .T "search_job_missing"}}",
+      saveFailed:"{{index .T "search_save_failed"}}"
+    };
+    function fmtSearchI18n(tpl,vals){
+      var out=String(tpl||'');
+      for(var k in vals){
+        if(Object.prototype.hasOwnProperty.call(vals,k))out=out.split('{'+k+'}').join(String(vals[k]));
+      }
+      return out;
+    }
+    function showSearchError(msg){
+      var box=document.getElementById('search-errors');if(!box)return;
+      box.textContent='';
+      if(!msg)return;
+      var row=document.createElement('div');
+      row.style.cssText='padding:4px 8px;margin:2px 0;background:#fef2f2;color:#991b1b;border-radius:6px;word-break:break-all;font-size:12px;';
+      row.textContent=msg;box.appendChild(row);
+    }
+    function renderSearchErrors(errs){
+      var box=document.getElementById('search-errors');if(!box)return;
+      box.textContent='';
+      var ids=Object.keys(errs||{});if(!ids.length)return;
+      ids.sort().forEach(function(id){
+        var row=document.createElement('div');
+        row.style.cssText='padding:4px 8px;margin:2px 0;background:#fef2f2;color:#991b1b;border-radius:6px;word-break:break-all;font-size:12px;';
+        row.textContent=errs[id];box.appendChild(row);
+      });
+    }
+    var searchGen=0,searchPollTimer=0,searchActiveId='';
+    var searchEntryColors={
+      pending:['var(--bg)','var(--line)','var(--muted)'],
+      running:['var(--accent)','var(--accent)','#fff'],
+      done:['#dcfce7','#86efac','#166534'],
+      failed:['#fee2e2','#fca5a5','#991b1b']
+    };
+    function updateSearchProgress(j){
+      var panel=document.getElementById('search-progress');if(!panel)return;
+      panel.style.display='';
+      var text=document.getElementById('search-progress-text'),meta=document.getElementById('search-progress-meta');
+      var bar=document.getElementById('search-progress-bar'),list=document.getElementById('search-progress-list');
+      var state=j.state||'running';
+      if(state==='done'){
+        if(text)text.textContent=fmtSearchI18n(SEARCH_PROGRESS_I18N.done,{total:j.total||0,failed:j.failed||0});
+      }else if(state==='error'){
+        if(text)text.textContent=fmtSearchI18n(SEARCH_PROGRESS_I18N.failed,{msg:j.msg||''});
+      }else if(!j.done){
+        if(text)text.textContent=SEARCH_PROGRESS_I18N.starting;
+      }else if((j.done||0)>=(j.total||0)){
+        if(text)text.textContent=SEARCH_PROGRESS_I18N.finalizing;
+      }else{
+        if(text)text.textContent=fmtSearchI18n(SEARCH_PROGRESS_I18N.running,{done:j.done||0,total:j.total||0});
+      }
+      if(bar){
+        var pct=0;
+        if(state==='done')pct=100;
+        else if(state==='error')pct=100;
+        else if(j.total>0)pct=Math.min(99,Math.round((j.done||0)/j.total*100));
+        else pct=5;
+        bar.style.width=pct+'%';
+        bar.style.background=state==='error'?'var(--danger)':'var(--accent)';
+      }
+      if(meta){
+        var parts=[];
+        if(typeof j.results==='number')parts.push(fmtSearchI18n(SEARCH_PROGRESS_I18N.results,{count:j.results}));
+        if(typeof j.elapsed_ms==='number')parts.push(fmtSearchI18n(SEARCH_PROGRESS_I18N.elapsed,{sec:(j.elapsed_ms/1000).toFixed(1)}));
+        meta.textContent=parts.join(' · ');
+      }
+      if(list){
+        list.textContent='';
+        (j.entries||[]).forEach(function(entry){
+          var st=entry.state||'pending',colors=searchEntryColors[st]||searchEntryColors.pending;
+          var chip=document.createElement('span');
+          chip.style.cssText='display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:10px;border:1px solid '+colors[1]+';background:'+colors[0]+';color:'+colors[2]+';max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+          var label=entry.name||entry.id;
+          if(st==='running')label+=' · '+SEARCH_PROGRESS_I18N.working;
+          else if(st==='pending')label+=' · '+SEARCH_PROGRESS_I18N.waiting;
+          else if(st==='done')label+=' · '+fmtSearchI18n(SEARCH_PROGRESS_I18N.count,{count:entry.count||0});
+          else if(st==='failed')label+=' · '+SEARCH_PROGRESS_I18N.failedState;
+          chip.textContent=label;
+          if(st==='failed'&&entry.error)chip.title=entry.error;
+          list.appendChild(chip);
+        });
+      }
+    }
+    function applyAsyncPayload(p){
+      if(typeof updateRSSFilterTags==='function')updateRSSFilterTags([]);
+      applySearchState({
+        all:Array.isArray(p.results)?p.results:[],
+        keyword:p.keyword||'',
+        sort:p.sort||'',
+        sortDir:p.sortdir||'',
+        pageSize:p.page_size,
+        allTags:p.all_tags||[],
+        allGroups:p.all_groups||[],
+        query:p.query||'',
+        indexers:p.indexers||[],
+        page:1
+      });
+    }
+    function stopSearchPolling(){
+      if(searchPollTimer){clearTimeout(searchPollTimer);searchPollTimer=0;}
+    }
+    // While a new search runs, hide the previous result table so its rows are
+    // not mistaken for the new query's results. On failure the previous table
+    // is restored; on success rendering replaces it.
+    function setSearchResultsVisible(v){
+      var wrap=document.getElementById('search-results-wrap');
+      if(wrap)wrap.style.display=v?'':'none';
+    }
+    function restoreSearchResults(){
+      if(searchLoaded)setSearchResultsVisible(true);
+    }
+    window.addEventListener('pagehide',function(){
+      searchGen++;stopSearchPolling();
+    });
+    function pollSearchJob(id,gen,attempt){
+      if(gen!==searchGen)return;
+      attempt=attempt||0;
+      fetch('/search/progress?id='+encodeURIComponent(id),{headers:{'X-Requested-With':'XMLHttpRequest'},cache:'no-store'})
+        .then(function(r){
+          if(r.redirected){location.href=r.url;return null;}
+          return r.json();
+        })
+        .then(function(j){
+          if(!j||gen!==searchGen)return;
+          if(!j.ok){stopSearchPolling();searchActiveId='';showSearchError(j.msg||SEARCH_PROGRESS_I18N.jobMissing);restoreSearchResults();return;}
+          updateSearchProgress(j);
+          if(j.state==='done'){
+            stopSearchPolling();searchActiveId='';
+            var sync=document.getElementById('search-errors-sync');if(sync)sync.style.display='none';
+            renderSearchErrors(j.errors);
+            applyAsyncPayload(j.payload||{});
+            return;
+          }
+          if(j.state==='error'){stopSearchPolling();searchActiveId='';showSearchError(j.msg||'');restoreSearchResults();return;}
+          searchPollTimer=setTimeout(function(){searchPollTimer=0;pollSearchJob(id,gen,0);},350);
+        })
+        .catch(function(){
+          if(gen!==searchGen)return;
+          attempt++;
+          if(attempt>=15){
+            stopSearchPolling();searchActiveId='';
+            showSearchError(SEARCH_PROGRESS_I18N.saveFailed);
+            restoreSearchResults();
+            return;
+          }
+          searchPollTimer=setTimeout(function(){searchPollTimer=0;pollSearchJob(id,gen,attempt);},1000);
+        });
+    }
+    function startAsyncSearch(){
+      var form=document.getElementById('search-form');if(!form)return;
+      var gen=++searchGen;
+      stopSearchPolling();searchActiveId='';
+      showSearchError('');
+      var sync=document.getElementById('search-errors-sync');if(sync)sync.style.display='none';
+      var panel=document.getElementById('search-progress');
+      if(panel)panel.style.display='';
+      var text=document.getElementById('search-progress-text');if(text)text.textContent=SEARCH_PROGRESS_I18N.starting;
+      var meta=document.getElementById('search-progress-meta');if(meta)meta.textContent='';
+      var bar=document.getElementById('search-progress-bar');if(bar){bar.style.width='5%';bar.style.background='var(--accent)';}
+      var list=document.getElementById('search-progress-list');if(list)list.textContent='';
+      setSearchResultsVisible(false);
+      var fd=new FormData(form);
+      fd.delete('action');fd.delete('id');
+      return fetch('/search/start',{method:'POST',body:new URLSearchParams(fd),headers:{'X-Requested-With':'XMLHttpRequest'}})
+        .then(function(r){
+          if(r.redirected){location.href=r.url;return null;}
+          return r.json();
+        })
+        .then(function(j){
+          if(!j||gen!==searchGen)return;
+          if(!j.ok){if(panel)panel.style.display='none';showSearchError(j.msg||'');restoreSearchResults();return;}
+          searchActiveId=j.id;
+          if(panel)panel.style.display='';
+          pollSearchJob(j.id,gen);
+        })
+        .catch(function(){
+          if(gen!==searchGen)return;
+          var p=document.getElementById('search-progress');if(p)p.style.display='none';
+          showSearchError(SEARCH_PROGRESS_I18N.saveFailed);
+          restoreSearchResults();
+        });
+    }
 
     function updateSortArrows(){
       document.querySelectorAll('#search-results th.sort-th').forEach(function(th){
@@ -1759,6 +1997,19 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
           recomputeSearchView(true,true);
           return;
         }catch(e){console.error('search payload',e);}
+      }
+      // Links from Discover ("aggregated search") land here with autostart=1.
+      // Start the async job instead of restoring a previous tab state.
+      var params=new URLSearchParams(location.search);
+      if(params.get('autostart')==='1'){
+        var aq=params.get('q')||'';
+        if(aq.trim()){
+          var aqEl=document.getElementById('search-q');if(aqEl)aqEl.value=aq;
+          var akw=document.getElementById('search-keyword');if(akw)akw.value='';
+          searchKeyword='';
+          setTimeout(function(){startAsyncSearch();},0);
+          return;
+        }
       }
       var st=loadSearchState();
       if(st)applySearchState(st);
@@ -2303,10 +2554,9 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
     }
 
     function goSearch(query,subscribe){
-      var form=document.createElement('form');form.method='POST';form.action='/search';
-      var inp=document.createElement('input');inp.type='hidden';inp.name='q';inp.value=query;form.appendChild(inp);
-      if(subscribe){var s=document.createElement('input');s.type='hidden';s.name='subscribe';s.value='1';form.appendChild(s);}
-      document.body.appendChild(form);form.submit();
+      // Land on the search page and let its async flow show live per-indexer
+      // progress (and load the uncapped result set).
+      location.href='/search?q='+encodeURIComponent(query)+'&autostart=1';
     }
 
     // Legacy step-confirm flow (kept for keyboard-only / accessibility fallback)

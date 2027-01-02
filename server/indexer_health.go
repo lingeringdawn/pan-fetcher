@@ -227,6 +227,18 @@ type jackettSearchOutcome struct {
 	Succeeded int
 }
 
+// jackettSearchProgress reports one indexer's state during a search. ID is the
+// lower-cased indexer id, or "jackett" for the aggregate endpoint. State moves
+// from running to done or failed; Count is the number of returned results and
+// Err carries the sanitized failure message.
+type jackettSearchProgress struct {
+	ID      string
+	State   string
+	Count   int
+	Err     error
+	Elapsed time.Duration
+}
+
 // searchJackettSelected runs q against the given indexers.
 //
 // An empty list keeps the aggregate endpoint (then filtered by the caller to the
@@ -237,9 +249,30 @@ type jackettSearchOutcome struct {
 // Every per-indexer attempt is recorded for the indexer status list and the
 // runtime-issue panel.
 func (s *Server) searchJackettSelected(ids []string, q string, offset int) jackettSearchOutcome {
+	return s.searchJackettSelectedWithProgress(ids, q, offset, nil)
+}
+
+// searchJackettSelectedWithProgress is searchJackettSelected with an optional
+// progress callback for the interactive search page. Callbacks fire per indexer
+// from the worker goroutines; callers must make the handler safe for concurrent
+// use. A nil callback keeps the subscription and legacy search paths unchanged.
+func (s *Server) searchJackettSelectedWithProgress(ids []string, q string, offset int, onProgress func(jackettSearchProgress)) jackettSearchOutcome {
 	out := jackettSearchOutcome{Errors: make(map[string]string)}
 	if len(ids) == 0 {
+		start := time.Now()
+		if onProgress != nil {
+			onProgress(jackettSearchProgress{ID: "jackett", State: "running"})
+		}
 		jr, err := jackett.Search(s.jackettConfig(), q, nil, offset)
+		if onProgress != nil {
+			ev := jackettSearchProgress{ID: "jackett", Count: len(jr), Err: err, Elapsed: time.Since(start)}
+			if err != nil {
+				ev.State = "failed"
+			} else {
+				ev.State = "done"
+			}
+			onProgress(ev)
+		}
 		if err != nil {
 			out.Errors["jackett"] = err.Error()
 			runtimeIssues.Raise("jackett:search", IssueError, "jackett", "", err.Error())
@@ -263,7 +296,7 @@ func (s *Server) searchJackettSelected(ids []string, q string, offset int) jacke
 	}
 	if len(ordered) == 0 {
 		// Only empty ids were supplied; fall back to the aggregate search.
-		return s.searchJackettSelected(nil, q, offset)
+		return s.searchJackettSelectedWithProgress(nil, q, offset, onProgress)
 	}
 
 	type indexerResult struct {
@@ -281,9 +314,22 @@ func (s *Server) searchJackettSelected(ids []string, q string, offset int) jacke
 		go func(id string) {
 			sem <- struct{}{}
 			defer func() { <-sem }()
+			if onProgress != nil {
+				onProgress(jackettSearchProgress{ID: id, State: "running"})
+			}
 			start := time.Now()
 			jr, err := jackett.SearchIndexer(s.jackettConfig(), id, q, nil, offset)
-			ch <- indexerResult{id: id, results: jr, err: err, latency: time.Since(start)}
+			elapsed := time.Since(start)
+			if onProgress != nil {
+				ev := jackettSearchProgress{ID: id, Count: len(jr), Err: err, Elapsed: elapsed}
+				if err != nil {
+					ev.State = "failed"
+				} else {
+					ev.State = "done"
+				}
+				onProgress(ev)
+			}
+			ch <- indexerResult{id: id, results: jr, err: err, latency: elapsed}
 		}(id)
 	}
 

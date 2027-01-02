@@ -455,20 +455,11 @@ func ListAllIndexers(cfg Config) ([]IndexerInfo, error) {
 	return fetchIndexers(cfg, false)
 }
 
-// Search queries a Jackett/Prowlarr instance and returns parsed results.
-// offset is the starting offset for pagination (0 = first page).
-// SearchLimit is the number of results requested from Jackett per call.
-//
-// Without a limit Jackett queries every configured tracker in full and returns
-// everything it finds: a broad query such as "TARI TARI" came back with 1185
-// items after ~19.5s, which both sat right on the request deadline and buried
-// the few relevant results. Capping the page finishes in ~2.5s.
-//
-// It also has to stay in step with Jackett's fixed Torznab paging, which the
-// panel's "next page" control advances by this same amount.
-const SearchLimit = 100
-
 // Search queries every configured indexer through Jackett's aggregate endpoint.
+//
+// No limit is sent: Jackett returns every result the configured trackers match.
+// The interactive search page streams progress per indexer so a broad query
+// that takes longer remains visible to the user instead of being truncated.
 func Search(cfg Config, query string, categories []int, offset int) ([]Result, error) {
 	return searchTorznab(cfg, "all", query, categories, offset)
 }
@@ -498,7 +489,6 @@ func searchTorznab(cfg Config, indexerPath, query string, categories []int, offs
 	q.Set("apikey", cfg.APIKey)
 	q.Set("t", "search")
 	q.Set("q", query)
-	q.Set("limit", strconv.Itoa(SearchLimit))
 	if offset > 0 {
 		q.Set("offset", strconv.Itoa(offset))
 	}
