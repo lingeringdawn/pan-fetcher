@@ -119,6 +119,7 @@ var navIconSVG = map[string]string{
 	"plus":      `<path d="M12 5v14"/><path d="M5 12h14"/>`,
 	"check":     `<path d="m5 12.5 4.5 4.5L19 6.5"/>`,
 	"refresh":   `<path d="M20 11a8 8 0 1 0-.7 4.5"/><path d="M20 4.5V11h-6.5"/>`,
+	"save":      `<path d="M5 4h11l3.5 3.5V19a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Z"/><path d="M8 4v5h7V4"/><path d="M8 20v-6h8v6"/>`,
 
 	// File-manager icons. Drawn on the same 24x24 grid and 1.75 stroke as the
 	// rest of the set. The filesystem page used to show emoji (📁/📄) that
@@ -550,6 +551,62 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
       background: rgba(71, 85, 105, 0.20) !important;
     }
     .hint { color: var(--muted); font-size: 12px; margin-top: 6px; line-height: 1.55; }
+    /* Settings page: the save action is a floating icon button that is only
+       shown while the form differs from what was rendered. It sits at the
+       bottom-left of the content area, following the sidebar width. */
+    .settings-save-fab {
+      position: fixed; left: 88px; bottom: 24px; z-index: 70;
+      width: 52px; height: 52px; padding: 0; margin: 0;
+      display: none; align-items: center; justify-content: center;
+      border-radius: 50%; color: #fff;
+      background: linear-gradient(180deg, #2a7ed2 0%, #0f6cbd 100%);
+      border: 1px solid rgba(10, 80, 140, 0.55);
+      box-shadow: 0 10px 24px rgba(15, 108, 189, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+      transition: left .22s var(--ease), transform .16s var(--ease), box-shadow .16s var(--ease), filter .15s;
+    }
+    .settings-save-fab.show { display: inline-flex; animation: settings-fab-in .18s var(--ease); }
+    .settings-save-fab:hover { filter: brightness(1.06); transform: translateY(-2px); box-shadow: 0 12px 28px rgba(15, 108, 189, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.18); }
+    .settings-save-fab:active { transform: scale(.96); }
+    .settings-save-fab .ico { width: 22px; height: 22px; }
+    .main:not(.expanded) .settings-save-fab { left: 254px; }
+    @keyframes settings-fab-in { from { opacity: 0; transform: translateY(8px) scale(.96); } to { opacity: 1; transform: translateY(0) scale(1); } }
+    .settings-system-grid {
+      display: grid; gap: 12px 16px; align-items: start;
+      grid-template-columns: minmax(220px, 1.35fr) minmax(240px, 1.1fr) minmax(140px, .55fr);
+    }
+    .settings-field { min-width: 0; }
+    .settings-field > label:first-child { margin: 0 0 4px; line-height: 1.45; min-height: 18px; }
+    .settings-field input, .settings-field select { margin: 0; }
+    .settings-check-hint {
+      display: flex; align-items: flex-start; gap: 6px; margin: 7px 0 0;
+      font-size: 12px; font-weight: 400; line-height: 1.45; color: var(--muted); cursor: pointer;
+    }
+    .settings-system-actions {
+      display: flex; align-items: center; gap: 10px 14px; flex-wrap: wrap;
+      margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line);
+    }
+    .settings-system-actions > button { flex: 0 0 auto; margin: 0; padding: 6px 14px; font-size: 13px; }
+    .settings-update-status { flex: 1 1 240px; min-width: 0; font-size: 12px; color: var(--muted); line-height: 1.5; }
+    .settings-system-actions .switch {
+      display: flex; align-items: center; gap: 6px; cursor: pointer;
+      font-size: 13px; margin: 0 0 0 auto; white-space: nowrap;
+    }
+    .settings-footer {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+      margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line);
+    }
+    .settings-footer .hint { margin: 0; }
+    .settings-footer button { margin: 0; }
+    @media (max-width: 980px) {
+      .settings-system-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+      .settings-field-timezone { grid-column: 1 / -1; }
+    }
+    @media (max-width: 680px) {
+      .settings-system-grid { grid-template-columns: minmax(0, 1fr); }
+      .settings-field-timezone { grid-column: auto; }
+      .settings-system-actions .switch { margin-left: 0; }
+      .main:not(.expanded) .settings-save-fab { left: 88px; }
+    }
     .status { margin-bottom: 12px; padding: 10px 14px; border-radius: 10px; background: rgba(255, 255, 255, 0.65); border: 1px solid var(--line); font-size: 14px; }
     .ok { color: var(--accent-2); }
     .err { color: var(--danger); }
@@ -661,6 +718,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
     /* Motion: respect users who ask for less of it. */
     @media (prefers-reduced-motion: reduce) {
       * { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+      .settings-save-fab.show { animation: none; }
     }
   </style>
   <script>
@@ -856,8 +914,8 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
       </select>
     </div>
     <div class="sidebar-search">
-      <input type="text" id="quick-search-input" placeholder="搜索电影、剧集..." value="" autocomplete="off" onfocus="location.href='/discover';this.blur()">
-      <div class="sidebar-search-hint">{{ico "tmdb"}}TMDB 发现</div>
+      <input type="text" id="quick-search-input" placeholder="{{index .T "sidebar_quick_ph"}}" value="" autocomplete="off" onfocus="location.href='/discover';this.blur()">
+      <div class="sidebar-search-hint">{{ico "tmdb"}}{{index .T "sidebar_tmdb_discover"}}</div>
     </div>
     <div class="sidebar-nav">
       <a href="/"{{if or (eq .Page "home") (eq .Page "")}} class="active"{{end}} title="{{navTitle $.Lang "dashboard"}}">{{navIcon "dashboard"}}{{navText $.Lang "dashboard"}}</a>
@@ -2307,19 +2365,19 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
     </div>
     <div id="discover-content"{{if .TMDBMissing}} style="display:none;"{{end}}>
     <div class="discover-hero">
-      <h2>{{ico "tmdb"}}发现</h2>
-      <p>搜索电影和剧集，找到你想要的资源</p>
+      <h2>{{ico "tmdb"}}{{index .T "discover_title"}}</h2>
+      <p>{{index .T "discover_subtitle"}}</p>
     </div>
     <div class="discover-search">
-      <input type="text" id="tmdb-query" placeholder="输入电影或剧集名称..." autofocus>
-      <button onclick="doTMDBSearch()" style="background:var(--accent);">搜索</button>
+      <input type="text" id="tmdb-query" placeholder="{{index .T "discover_search_ph"}}" autofocus>
+      <button onclick="doTMDBSearch()" style="background:var(--accent);">{{index .T "discover_search_btn"}}</button>
     </div>
     <div id="tmdb-status" style="text-align:center;margin-top:8px;font-size:12px;color:var(--muted);min-height:20px;"></div>
 
     <div id="step-tmdb" class="search-step active">
       <div class="search-tabs" id="tmdb-tabs" style="display:none;">
-        <div class="search-tab active" data-tab="movies" onclick="switchTMDTab('movies')">{{ico "film"}}电影</div>
-        <div class="search-tab" data-tab="tv" onclick="switchTMDTab('tv')">{{ico "tv"}}电视节目</div>
+        <div class="search-tab active" data-tab="movies" onclick="switchTMDTab('movies')">{{ico "film"}}{{index .T "trending_tab_movies"}}</div>
+        <div class="search-tab" data-tab="tv" onclick="switchTMDTab('tv')">{{ico "tv"}}{{index .T "trending_tab_tv"}}</div>
       </div>
       <div class="tmdb-grid" id="tmdb-grid"></div>
     </div>
@@ -2360,7 +2418,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
         <div style="grid-column:1/-1;text-align:center;padding:30px;color:var(--muted);">{{icoSpin}}</div>
       </div>
       <div style="text-align:center;margin-top:14px;" id="trending-more-wrap">
-        <button id="btn-trending-more" onclick="loadMoreTrending()" style="padding:8px 28px;font-size:13px;border-radius:20px;background:var(--bg);border:1px solid var(--line);cursor:pointer;display:none;color:var(--accent);">{{ico "download"}}显示更多</button>
+        <button id="btn-trending-more" onclick="loadMoreTrending()" style="padding:8px 28px;font-size:13px;border-radius:20px;background:var(--bg);border:1px solid var(--line);cursor:pointer;display:none;color:var(--accent);">{{ico "download"}}{{index .T "trending_more"}}</button>
       </div>
     </div>
     </div>
@@ -2368,22 +2426,22 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
     <div id="step-season" class="search-step">
       <div class="confirm-bar">
         <span class="sel-title" id="sel-title"></span>
-        <button onclick="backToTMDB()" style="margin:0;padding:6px 14px;font-size:12px;background:#6b7280;border-radius:8px;">← 返回</button>
+        <button onclick="backToTMDB()" style="margin:0;padding:6px 14px;font-size:12px;background:#6b7280;border-radius:8px;">&larr; {{index .T "discover_back"}}</button>
       </div>
-      <div style="margin-top:10px;font-size:13px;color:var(--muted);">选择季（可选，不选则搜索全部季）：</div>
+      <div style="margin-top:10px;font-size:13px;color:var(--muted);">{{index .T "discover_season_hint"}}</div>
       <div class="season-select" id="season-list"></div>
-      <button id="btn-confirm-tv" onclick="confirmTVSearch()" style="margin-top:14px;padding:10px 24px;font-size:14px;background:var(--accent);border-radius:10px;">{{ico "search"}}搜索此剧集</button>
+      <button id="btn-confirm-tv" onclick="confirmTVSearch()" style="margin-top:14px;padding:10px 24px;font-size:14px;background:var(--accent);border-radius:10px;">{{ico "search"}}{{index .T "discover_search_series"}}</button>
     </div>
 
     <div id="step-confirm" class="search-step">
       <div class="confirm-bar">
         <span class="sel-title" id="confirm-title"></span>
-        <button onclick="backToTMDB()" style="margin:0;padding:6px 14px;font-size:12px;background:#6b7280;border-radius:8px;">← 重新选择</button>
+        <button onclick="backToTMDB()" style="margin:0;padding:6px 14px;font-size:12px;background:#6b7280;border-radius:8px;">&larr; {{index .T "discover_choose_again"}}</button>
       </div>
       <div id="confirm-query" style="margin-top:10px;font-size:13px;color:var(--muted);"></div>
       <div style="display:flex;gap:10px;margin-top:14px;flex-wrap:wrap;">
-        <button onclick="doAggregatedSearch()" style="padding:10px 24px;font-size:14px;background:var(--accent);border-radius:10px;">{{ico "download"}}聚合搜索</button>
-        <button onclick="doAggregatedSearchRSS()" style="padding:10px 24px;font-size:14px;background:var(--accent-2);border-radius:10px;">{{ico "book"}}一键订阅</button>
+        <button onclick="doAggregatedSearch()" style="padding:10px 24px;font-size:14px;background:var(--accent);border-radius:10px;">{{ico "download"}}{{index .T "discover_aggregate"}}</button>
+        <button onclick="doAggregatedSearchRSS()" style="padding:10px 24px;font-size:14px;background:var(--accent-2);border-radius:10px;">{{ico "book"}}{{index .T "discover_subscribe"}}</button>
       </div>
     </div>
 
@@ -2407,11 +2465,11 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
             <div class="detail-genres" id="detail-genres"></div>
             <p class="detail-overview" id="detail-overview"></p>
             <div class="detail-season-wrap" id="detail-season-wrap" style="display:none;">
-              <label>{{ico "tv"}}选择季：</label>
+              <label>{{ico "tv"}}{{index .T "discover_season_label"}}</label>
               <div class="season-select" id="detail-season-list"></div>
             </div>
             <div class="detail-actions">
-              <button onclick="detailGetResources()" style="background:var(--accent);color:#fff;">{{ico "download"}}获取资源</button>
+              <button onclick="detailGetResources()" style="background:var(--accent);color:#fff;">{{ico "download"}}{{index .T "discover_get_resources"}}</button>
             </div>
           </div>
         </div>
@@ -2419,6 +2477,27 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
     </div>
 
     <script>
+    var DISCOVER_I18N={
+      searching:'{{index .T "discover_searching"}}',
+      results:'{{index .T "discover_results_fmt"}}',
+      noResults:'{{index .T "discover_no_results"}}',
+      requestFailed:'{{index .T "discover_request_failed"}}',
+      detailFailed:'{{index .T "discover_detail_failed"}}',
+      allEpisodes:'{{index .T "discover_all_episodes"}}',
+      seasonEpisodes:'{{index .T "discover_season_episodes"}}',
+      seasonOnly:'{{index .T "discover_season_only"}}',
+      votes:'{{index .T "discover_votes_fmt"}}',
+      runtime:'{{index .T "discover_runtime_fmt"}}',
+      seasons:'{{index .T "discover_seasons_fmt"}}',
+      episodes:'{{index .T "discover_episodes_fmt"}}',
+      noOverview:'{{index .T "discover_no_overview"}}',
+      backToTop:'{{index .T "discover_back_top"}}'
+    };
+    function discoverFmt(template, values){
+      return String(template).replace(/\{(\w+)\}/g,function(m,key){
+        return values[key]!=null?String(values[key]):m;
+      });
+    }
     var tmdbMovies=[],tmdbTV=[];
     var detailData=null, detailSeason=0;
 
@@ -2445,20 +2524,20 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
     async function doTMDBSearch(){
       var q=document.getElementById('tmdb-query').value.trim();
       if(!q)return;
-      document.getElementById('tmdb-status').innerHTML='<span style="display:inline-block;width:16px;height:16px;border:2px solid var(--line);border-top-color:var(--accent);border-radius:50%;animation:spin .6s linear infinite;vertical-align:middle;margin-right:6px;"></span>搜索中...';
+      document.getElementById('tmdb-status').innerHTML='<span style="display:inline-block;width:16px;height:16px;border:2px solid var(--line);border-top-color:var(--accent);border-radius:50%;animation:spin .6s linear infinite;vertical-align:middle;margin-right:6px;"></span>'+escHTML(DISCOVER_I18N.searching);
       try{
         var r=await fetch('/api/tmdb/search?q='+encodeURIComponent(q));
         var j=await r.json();
         if(j.error){if(j.need_key){showTMDBKeyGuide(true);return;}document.getElementById('tmdb-status').textContent='!'+j.error;return;}
         tmdbMovies=j.movies||[];tmdbTV=j.tv||[];
         var total=tmdbMovies.length+tmdbTV.length;
-        document.getElementById('tmdb-status').textContent='找到 '+total+' 个结果（电影 '+tmdbMovies.length+'，电视 '+tmdbTV.length+'）';
+        document.getElementById('tmdb-status').textContent=discoverFmt(DISCOVER_I18N.results,{total:total,movies:tmdbMovies.length,tv:tmdbTV.length});
         document.getElementById('tmdb-tabs').style.display=tmdbMovies.length&&tmdbTV.length?'flex':(total?'flex':'none');
         var startTab=tmdbMovies.length?'movies':'tv';
         document.querySelectorAll('.search-tab').forEach(function(t){t.classList.toggle('active',t.getAttribute('data-tab')===startTab);});
         renderTMDBCards(startTab);
         showStep('step-tmdb');
-      }catch(e){document.getElementById('tmdb-status').textContent='!'+'请求失败: '+escHTML(e.message);}
+      }catch(e){document.getElementById('tmdb-status').textContent='!'+DISCOVER_I18N.requestFailed+e.message;}
     }
 
     function switchTMDTab(tab){
@@ -2469,7 +2548,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
     function renderTMDBCards(tab){
       var items=tab==='movies'?tmdbMovies:tmdbTV;
       var grid=document.getElementById('tmdb-grid');
-      if(!items.length){grid.innerHTML='<div style="grid-column:1/-1;text-align:center;padding:40px;color:var(--muted);">无结果</div>';return;}
+      if(!items.length){grid.innerHTML='<div style="grid-column:1/-1;text-align:center;padding:40px;color:var(--muted);">'+escHTML(DISCOVER_I18N.noResults)+'</div>';return;}
       grid.innerHTML=items.map(function(it){return tmdbCardHTML(it);}).join('');
     }
 
@@ -2478,14 +2557,14 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
       try{
         var r=await fetch('/api/tmdb/detail?type='+encodeURIComponent(mediaType)+'&id='+id);
         var d=await r.json();
-        if(d.error){if(d.need_key){closeDetail();showTMDBKeyGuide(true);return;}alert('获取详情失败: '+d.error);return;}
+        if(d.error){if(d.need_key){closeDetail();showTMDBKeyGuide(true);return;}alert(DISCOVER_I18N.detailFailed+d.error);return;}
         detailData=d; detailSeason=0;
         if(mediaType==='movie'){
           showDetail(d,0);
         }else{
           showTVSeasonSelect(d);
         }
-      }catch(e){alert('请求失败: '+e.message);}
+      }catch(e){alert(DISCOVER_I18N.requestFailed+e.message);}
     }
 
     function showTVSeasonSelect(d){
@@ -2494,13 +2573,13 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
       var list=document.getElementById('detail-season-list');
       wrap.style.display='block';
       var seasons=d.seasons||[];
-      var html='<span class="season-chip active" onclick="pickSeason(0,this)">全部 ('+(d.num_episodes||'?')+'集)</span>';
+      var html='<span class="season-chip active" onclick="pickSeason(0,this)">'+escHTML(discoverFmt(DISCOVER_I18N.allEpisodes,{count:d.num_episodes||'?'}))+'</span>';
       for(var i=0;i<seasons.length;i++){
         var s=seasons[i];
-        html+='<span class="season-chip" onclick="pickSeason('+s.season_number+',this)">第'+s.season_number+'季 ('+s.episode_count+'集)</span>';
+        html+='<span class="season-chip" onclick="pickSeason('+s.season_number+',this)">'+escHTML(discoverFmt(DISCOVER_I18N.seasonEpisodes,{season:s.season_number,count:s.episode_count}))+'</span>';
       }
       if(!seasons.length){
-        for(var s=1;s<=(d.num_seasons||1);s++){html+='<span class="season-chip" onclick="pickSeason('+s+',this)">第'+s+'季</span>';}
+        for(var s=1;s<=(d.num_seasons||1);s++){html+='<span class="season-chip" onclick="pickSeason('+s+',this)">'+escHTML(discoverFmt(DISCOVER_I18N.seasonOnly,{season:s}))+'</span>';}
       }
       list.innerHTML=html;
       detailSeason=0;
@@ -2541,19 +2620,19 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
       tl.style.display=d.tagline?'':'none';
       // Meta
       var meta=[];
-      if(d.vote_average>0)meta.push('⭐ '+d.vote_average.toFixed(1)+' ('+d.vote_count+'票)');
-      if(d.media_type==='movie'&&d.runtime>0)meta.push('⏱ '+d.runtime+'分钟');
+      if(d.vote_average>0)meta.push('⭐ '+d.vote_average.toFixed(1)+' '+discoverFmt(DISCOVER_I18N.votes,{count:d.vote_count}));
+      if(d.media_type==='movie'&&d.runtime>0)meta.push('⏱ '+discoverFmt(DISCOVER_I18N.runtime,{count:d.runtime}));
       if(d.status)meta.push(d.status);
       if(d.media_type==='tv'){
-        if(d.num_seasons>0)meta.push(d.num_seasons+'季');
-        if(d.num_episodes>0)meta.push(d.num_episodes+'集');
+        if(d.num_seasons>0)meta.push(discoverFmt(DISCOVER_I18N.seasons,{count:d.num_seasons}));
+        if(d.num_episodes>0)meta.push(discoverFmt(DISCOVER_I18N.episodes,{count:d.num_episodes}));
       }
       document.getElementById('detail-meta').innerHTML=meta.map(function(m){return '<span>'+m+'</span>';}).join('');
       // Genres
       var genres=d.genres||[];
       document.getElementById('detail-genres').innerHTML=genres.map(function(g){return '<span class="detail-genre-chip">'+g+'</span>';}).join('');
       // Overview
-      document.getElementById('detail-overview').textContent=d.overview||'(暂无简介)';
+      document.getElementById('detail-overview').textContent=d.overview||DISCOVER_I18N.noOverview;
     }
 
     function closeDetail(){
@@ -2810,7 +2889,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
     renderTrendingCards=function(tab){origRenderTrending(tab);setTimeout(observeBtn,100);};
     // Back to top
     var backBtn=document.createElement('button');
-    backBtn.className='back-to-top';backBtn.innerHTML='↑';backBtn.title='回到顶部';
+    backBtn.className='back-to-top';backBtn.innerHTML='↑';backBtn.title=DISCOVER_I18N.backToTop;
     backBtn.onclick=function(){window.scrollTo({top:0,behavior:'smooth'});};
     document.body.appendChild(backBtn);
     window.addEventListener('scroll',function(){backBtn.classList.toggle('show',window.scrollY>400);});
@@ -3943,7 +4022,7 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
         }
       </script>
       <!-- settings form -->
-      <form action="/settings" method="post">
+      <form action="/settings" method="post" id="settings-form">
         <!-- Marks that this is the full settings form, so an unchecked checkbox
              below is read as "off" rather than "not submitted". Partial posts
              (the Jackett discovery flow) omit it and leave those fields alone. -->
@@ -3951,29 +4030,29 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
         <!-- Group: System -->
         <fieldset style="border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin-bottom:14px;">
           <legend style="font-weight:600;font-size:14px;padding:0 8px;">{{ico "settings2"}}{{index .T "system_label"}}</legend>
-          <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;">
-            <div style="flex:2;min-width:200px;">
-              <label>{{index .T "http_proxy_label"}}</label>
-              <input name="proxy_http" placeholder="http://127.0.0.1:7890" value="{{.ProxyHTTP}}">
+          <div class="settings-system-grid">
+            <div class="settings-field settings-field-proxy">
+              <label for="settings-proxy-http">{{index .T "http_proxy_label"}}</label>
+              <input id="settings-proxy-http" name="proxy_http" placeholder="http://127.0.0.1:7890" value="{{.ProxyHTTP}}">
             </div>
-            <div style="flex:1;min-width:120px;">
-              <label>{{index .T "web_pw"}}</label>
-              <input name="web_password" type="password" autocomplete="new-password" placeholder="{{index .T "web_pw_ph"}}" value="" maxlength="128">
-              <label style="display:flex;align-items:center;gap:6px;font-weight:400;font-size:12px;margin-top:6px;">
-                <input type="checkbox" name="web_password_clear" value="1" style="width:auto;margin:0;"> {{index .T "web_pw_clear"}}
+            <div class="settings-field settings-field-password">
+              <label for="settings-web-password">{{index .T "web_pw"}}</label>
+              <input id="settings-web-password" name="web_password" type="password" autocomplete="new-password" placeholder="{{index .T "web_pw_ph"}}" value="" maxlength="128">
+              <label class="settings-check-hint">
+                <input type="checkbox" name="web_password_clear" value="1" style="width:auto;margin:0;"> <span>{{index .T "web_pw_clear"}}</span>
               </label>
             </div>
-            <div style="flex:1;min-width:130px;">
-              <label>{{index .T "timezone_label"}}</label>
-              <select name="timezone" style="width:100%;font-size:13px;padding:8px 6px;margin:0;">
+            <div class="settings-field settings-field-timezone">
+              <label for="settings-timezone">{{index .T "timezone_label"}}</label>
+              <select id="settings-timezone" name="timezone">
                 {{range $val, $name := .TimezoneOptions}}<option value="{{$val}}"{{if eq $.Timezone $val}} selected{{end}}>{{$name}}</option>{{end}}
               </select>
             </div>
           </div>
-          <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:10px;padding-top:10px;border-top:1px solid var(--line);">
-            <button type="button" id="check-update-btn" onclick="checkUpdate()" style="margin:0;padding:6px 14px;font-size:13px;background:var(--accent-2);">{{index .T "update_check_btn"}}</button>
-            <span id="update-status" style="font-size:12px;color:var(--muted);"></span>
-            <label class="switch" style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:13px;margin:0 0 0 auto;">
+          <div class="settings-system-actions">
+            <button type="button" id="check-update-btn" onclick="checkUpdate()" style="background:var(--accent-2);">{{index .T "update_check_btn"}}</button>
+            <span id="update-status" class="settings-update-status"></span>
+            <label class="switch">
               <input type="checkbox" name="auto_update" value="1" style="width:auto;margin:0;"{{if .AutoUpdate}} checked{{end}}>{{index .T "update_auto_label"}}
             </label>
           </div>
@@ -4119,7 +4198,11 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
             <div class="hint" style="margin-bottom:6px;">{{index .T "jk_env_hint"}}</div>
             <div id="jk-env-body"><span class="hint">{{icoSpin}}</span></div>
 
-            <h3 style="font-size:13px;margin:16px 0 6px;">{{index .T "jk_update_title"}}</h3>
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:16px 0 6px;">
+              <h3 style="font-size:13px;margin:0;">{{index .T "jk_update_title"}}</h3>
+              <label class="switch" style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:13px;margin:0 0 0 auto;"><input type="checkbox" name="jackett_auto_check" value="1" style="width:auto;margin:0;"{{if .JackettAutoCheck}} checked{{end}}>{{index .T "jk_auto_check_label"}}</label>
+            </div>
+            <div class="hint" style="margin-bottom:8px;">{{index .T "jk_auto_check_hint"}}</div>
             <div id="jk-update-body"><span class="hint">{{icoSpin}}</span></div>
           </div>
 
@@ -4134,19 +4217,22 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
           <legend style="font-weight:600;font-size:14px;padding:0 8px;">{{ico "film"}}TMDB API</legend>
           <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;">
             <div style="flex:2;min-width:260px;">
-              <label>TMDB API Key <small style="color:var(--muted);">(<a href="https://www.themoviedb.org/settings/api" target="_blank">获取 Key</a>)</small></label>
-              <input name="tmdb_apikey" placeholder="输入 TMDB API Key 以启用海报搜索" value="{{.TMDBAPIKey}}">
+              <label>TMDB API Key <small style="color:var(--muted);">(<a href="https://www.themoviedb.org/settings/api" target="_blank">{{index .T "tmdb_guide_get_key"}}</a>)</small></label>
+              <input name="tmdb_apikey" placeholder="{{index .T "tmdb_key_placeholder"}}" value="{{.TMDBAPIKey}}">
             </div>
           </div>
         </fieldset>
 
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:14px;padding-top:12px;border-top:1px solid var(--line);">
-          <button type="submit" style="margin-top:0;">{{index .T "save"}}</button>
-          <button type="button" onclick="restartServer()" style="margin-top:0;background:var(--danger);">{{index .T "restart_service_btn"}}</button>
+        <div class="settings-footer">
+          <div class="hint">{{index .T "db_path"}}: {{.Settings.DatabasePath}}</div>
+          <button type="button" onclick="restartServer()" style="background:var(--danger);">{{index .T "restart_service_btn"}}</button>
         </div>
-        <div class="hint">{{index .T "db_path"}}: {{.Settings.DatabasePath}}</div>
       </form>
     </div>
+    <!-- Lives outside the card/form and is tied back to the form with form=:
+         the card's backdrop-filter would otherwise become the containing block
+         of position:fixed and make the button scroll with the card. -->
+    <button type="submit" id="settings-save-fab" class="settings-save-fab" form="settings-form" title="{{index .T "save"}}" aria-label="{{index .T "save"}}" aria-hidden="true">{{ico "save"}}</button>
     <script>
       // Populate the managed-Jackett panels on load. Both are cheap (a local
       // check and one GitHub request) and only rendered in managed mode.
@@ -4154,6 +4240,41 @@ var dashboardTemplate = template.Must(template.New("dashboard").Funcs(template.F
         loadWebhooks();
         var managed=document.querySelector('input[name="jackett_mode"][value="managed"]');
         if(managed&&managed.checked){ jkCheckEnv(); jkCheckUpdate(); }
+      })();
+      // Floating save button: visible only while at least one form control
+      // differs from its rendered value. Comparing serialized state also hides
+      // it again when an edit is reverted, and ignores untouched fields.
+      (function(){
+        var form=document.getElementById('settings-form');
+        var fab=document.getElementById('settings-save-fab');
+        if(!form||!fab)return;
+        function snapshot(){
+          var parts=[];
+          for(var i=0;i<form.elements.length;i++){
+            var el=form.elements[i];
+            if(!el.name||el.disabled)continue;
+            var tag=el.tagName;
+            if(tag==='BUTTON'||tag==='FIELDSET'||tag==='OUTPUT'||tag==='OBJECT')continue;
+            var type=(el.type||'').toLowerCase();
+            if(type==='submit'||type==='button'||type==='reset'||type==='image'||type==='file')continue;
+            if((type==='checkbox'||type==='radio')&&!el.checked)continue;
+            parts.push(encodeURIComponent(el.name)+'='+encodeURIComponent(el.value));
+          }
+          return parts.join('&');
+        }
+        var initial=snapshot();
+        function refresh(){
+          var dirty=snapshot()!==initial;
+          fab.classList.toggle('show',dirty);
+          fab.setAttribute('aria-hidden',dirty?'false':'true');
+        }
+        window.refreshSettingsSaveButton=refresh;
+        form.addEventListener('input',refresh);
+        form.addEventListener('change',refresh);
+        // Catch values changed programmatically or restored by the browser
+        // without firing input/change.
+        setInterval(refresh,500);
+        refresh();
       })();
     </script>
     {{end}}

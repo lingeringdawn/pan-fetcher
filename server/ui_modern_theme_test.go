@@ -83,10 +83,10 @@ func TestModernFormControlStyles(t *testing.T) {
 			t.Errorf("modern form-control style missing %q", want)
 		}
 	}
-	if n := strings.Count(src, `class="switch"`); n != 3 {
-		t.Errorf("want 3 switch labels (auto_update, filter_search_title, notify_log), got %d", n)
+	if n := strings.Count(src, `class="switch"`); n != 4 {
+		t.Errorf("want 4 switch labels (auto_update, filter_search_title, notify_log, jackett_auto_check), got %d", n)
 	}
-	for _, name := range []string{`name="auto_update"`, `name="filter_search_title"`, `name="notify_log"`} {
+	for _, name := range []string{`name="auto_update"`, `name="filter_search_title"`, `name="notify_log"`, `name="jackett_auto_check"`} {
 		i := strings.Index(src, name)
 		if i < 0 {
 			t.Fatalf("%s not found", name)

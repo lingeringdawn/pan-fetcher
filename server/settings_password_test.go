@@ -115,7 +115,7 @@ func TestCheckboxesNeedFormMarker(t *testing.T) {
 func TestSettingsFormCarriesMarker(t *testing.T) {
 	src := readSource(t, templateSourceFile)
 
-	i := strings.Index(src, `<form action="/settings" method="post">`)
+	i := strings.Index(src, `<form action="/settings" method="post"`)
 	if i < 0 {
 		t.Fatal("settings form not found")
 	}

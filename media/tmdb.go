@@ -20,6 +20,22 @@ const (
 	tmdbCacheMaxSize = 4096
 )
 
+// isEnglishUI reports whether lang selects English metadata. Anything other
+// than the explicit panel language "en" keeps the historical Chinese default.
+func isEnglishUI(lang string) bool {
+	return strings.EqualFold(strings.TrimSpace(lang), "en")
+}
+
+// MetadataLanguage maps the panel UI language onto TMDB's `language` query
+// parameter. It is distinct from DiscoverQuery.Language, which filters titles
+// by their original language rather than selecting the metadata translation.
+func MetadataLanguage(lang string) string {
+	if isEnglishUI(lang) {
+		return "en-US"
+	}
+	return "zh-CN"
+}
+
 type tmdbCacheEntry struct {
 	result  *TMDBResult
 	expires time.Time
@@ -373,12 +389,18 @@ func (r *TMDBResult) BackdropURL() string {
 
 // GetDetail fetches full details for a movie or TV show.
 func (c *TMDBClient) GetDetail(tmdbID int, mediaType string) (*TMDBResult, error) {
+	return c.GetDetailLang(tmdbID, mediaType, "zh")
+}
+
+// GetDetailLang fetches full details with metadata in the requested UI
+// language ("zh" default, "en" for English).
+func (c *TMDBClient) GetDetailLang(tmdbID int, mediaType string, lang string) (*TMDBResult, error) {
 	if c == nil || c.apiKey == "" {
 		return nil, fmt.Errorf("TMDB API key not configured")
 	}
 	params := url.Values{}
 	params.Set("api_key", c.apiKey)
-	params.Set("language", "zh-CN")
+	params.Set("language", MetadataLanguage(lang))
 
 	var detailURL string
 	if mediaType == "tv" {
@@ -425,13 +447,18 @@ func GetTMDB() *TMDBClient {
 
 // SearchAll searches both movies and TV shows from TMDB, returning top results.
 func (c *TMDBClient) SearchAll(query string) (movies, tvShows []TMDBResult, err error) {
+	return c.SearchAllLang(query, "zh")
+}
+
+// SearchAllLang is SearchAll with metadata in the requested UI language.
+func (c *TMDBClient) SearchAllLang(query string, lang string) (movies, tvShows []TMDBResult, err error) {
 	if c == nil || c.apiKey == "" {
 		return nil, nil, fmt.Errorf("TMDB API key not configured")
 	}
 	params := url.Values{}
 	params.Set("api_key", c.apiKey)
 	params.Set("query", query)
-	params.Set("language", "zh-CN")
+	params.Set("language", MetadataLanguage(lang))
 
 	// The two searches are independent, so run them concurrently: sequentially
 	// a search waited for two upstream round trips before it could render.
@@ -497,61 +524,90 @@ type TrendingGenre struct {
 	Name string
 }
 
-// movieGenres is TMDB's film genre list, in a reading order rather than by id.
-func movieGenres() []TrendingGenre {
-	return []TrendingGenre{
-		{28, "动作"},
-		{12, "冒险"},
-		{16, "动画"},
-		{35, "喜剧"},
-		{80, "犯罪"},
-		{99, "纪录"},
-		{18, "剧情"},
-		{10751, "家庭"},
-		{14, "奇幻"},
-		{36, "历史"},
-		{27, "恐怖"},
-		{10402, "音乐"},
-		{9648, "悬疑"},
-		{10749, "爱情"},
-		{878, "科幻"},
-		{53, "惊悚"},
-		{10752, "战争"},
-		{37, "西部"},
-	}
+// tmdbGenreDef keeps one genre's stable id alongside its translations.
+type tmdbGenreDef struct {
+	id int
+	zh string
+	en string
 }
 
-// tvGenres is TMDB's series genre list, in a reading order rather than by id.
-func tvGenres() []TrendingGenre {
-	return []TrendingGenre{
-		{10759, "动作冒险"},
-		{16, "动画"},
-		{35, "喜剧"},
-		{80, "犯罪"},
-		{99, "纪录"},
-		{18, "剧情"},
-		{10751, "家庭"},
-		{10762, "儿童"},
-		{9648, "悬疑"},
-		{10763, "新闻"},
-		{10764, "真人秀"},
-		{10765, "科幻奇幻"},
-		{10766, "肥皂剧"},
-		{10767, "脱口秀"},
-		{10768, "战争政治"},
-		{37, "西部"},
-	}
+// movieGenreDefs is TMDB's film genre list, in a reading order rather than by id.
+var movieGenreDefs = []tmdbGenreDef{
+	{28, "动作", "Action"},
+	{12, "冒险", "Adventure"},
+	{16, "动画", "Animation"},
+	{35, "喜剧", "Comedy"},
+	{80, "犯罪", "Crime"},
+	{99, "纪录", "Documentary"},
+	{18, "剧情", "Drama"},
+	{10751, "家庭", "Family"},
+	{14, "奇幻", "Fantasy"},
+	{36, "历史", "History"},
+	{27, "恐怖", "Horror"},
+	{10402, "音乐", "Music"},
+	{9648, "悬疑", "Mystery"},
+	{10749, "爱情", "Romance"},
+	{878, "科幻", "Science Fiction"},
+	{53, "惊悚", "Thriller"},
+	{10752, "战争", "War"},
+	{37, "西部", "Western"},
 }
 
-// TrendingGenres returns the genre list for one media type.
+// tvGenreDefs is TMDB's series genre list, in a reading order rather than by id.
+var tvGenreDefs = []tmdbGenreDef{
+	{10759, "动作冒险", "Action & Adventure"},
+	{16, "动画", "Animation"},
+	{35, "喜剧", "Comedy"},
+	{80, "犯罪", "Crime"},
+	{99, "纪录", "Documentary"},
+	{18, "剧情", "Drama"},
+	{10751, "家庭", "Family"},
+	{10762, "儿童", "Kids"},
+	{9648, "悬疑", "Mystery"},
+	{10763, "新闻", "News"},
+	{10764, "真人秀", "Reality"},
+	{10765, "科幻奇幻", "Sci-Fi & Fantasy"},
+	{10766, "肥皂剧", "Soap"},
+	{10767, "脱口秀", "Talk"},
+	{10768, "战争政治", "War & Politics"},
+	{37, "西部", "Western"},
+}
+
+func localizedGenres(defs []tmdbGenreDef, lang string) []TrendingGenre {
+	english := isEnglishUI(lang)
+	out := make([]TrendingGenre, 0, len(defs))
+	for _, d := range defs {
+		name := d.zh
+		if english {
+			name = d.en
+		}
+		out = append(out, TrendingGenre{ID: d.id, Name: name})
+	}
+	return out
+}
+
+// movieGenres is TMDB's film genre list in the default (Chinese) language.
+func movieGenres() []TrendingGenre { return localizedGenres(movieGenreDefs, "zh") }
+
+// tvGenres is TMDB's series genre list in the default (Chinese) language.
+func tvGenres() []TrendingGenre { return localizedGenres(tvGenreDefs, "zh") }
+
+// TrendingGenres returns the genre list for one media type in the historical
+// default language (Chinese). New UI-aware callers use TrendingGenresLang.
 //
 // An unknown type gets the film list, since that is the larger of the two and
 // the one a caller is most likely to mean.
 func TrendingGenres(mediaType string) []TrendingGenre {
+	return TrendingGenresLang("zh", mediaType)
+}
+
+// TrendingGenresLang returns the genre list for one media type with names in
+// the requested UI language. IDs and ordering stay the same across languages.
+func TrendingGenresLang(lang, mediaType string) []TrendingGenre {
 	if mediaType == "tv" {
-		return tvGenres()
+		return localizedGenres(tvGenreDefs, lang)
 	}
-	return movieGenres()
+	return localizedGenres(movieGenreDefs, lang)
 }
 
 // genreValidFor reports whether id is a genre of the given media type.
@@ -609,14 +665,39 @@ type TrendingLanguage struct {
 	Name string
 }
 
-// TrendingLanguages returns the languages offered as filters, most useful first.
+// tmdbLanguageDef keeps one offered language's code alongside its translations.
+type tmdbLanguageDef struct {
+	code string
+	zh   string
+	en   string
+}
+
+var trendingLanguageDefs = []tmdbLanguageDef{
+	{"ja", "日语", "Japanese"},
+	{"zh", "中文", "Chinese"},
+	{"en", "英语", "English"},
+	{"ko", "韩语", "Korean"},
+}
+
+// TrendingLanguages returns the languages offered as filters in the historical
+// default language (Chinese), most useful first.
 func TrendingLanguages() []TrendingLanguage {
-	return []TrendingLanguage{
-		{"ja", "日语"},
-		{"zh", "中文"},
-		{"en", "英语"},
-		{"ko", "韩语"},
+	return TrendingLanguagesLang("zh")
+}
+
+// TrendingLanguagesLang returns the offered language filters with names in the
+// requested UI language; the ISO codes stay unchanged.
+func TrendingLanguagesLang(lang string) []TrendingLanguage {
+	english := isEnglishUI(lang)
+	out := make([]TrendingLanguage, 0, len(trendingLanguageDefs))
+	for _, d := range trendingLanguageDefs {
+		name := d.zh
+		if english {
+			name = d.en
+		}
+		out = append(out, TrendingLanguage{Code: d.code, Name: name})
 	}
+	return out
 }
 
 // LanguageValid reports whether code is one of the offered languages.
@@ -644,7 +725,10 @@ type DiscoverQuery struct {
 	Year int
 	// Language restricts to one original language; "" means any.
 	Language string
-	Page     int
+	// MetadataLanguage selects the metadata translation (via the UI language,
+	// mapped by MetadataLanguage). Empty keeps the historical zh-CN default.
+	MetadataLanguage string
+	Page             int
 }
 
 // hasFilters reports whether the query needs the discover endpoint.
@@ -683,7 +767,7 @@ func (c *TMDBClient) Discover(q DiscoverQuery) ([]TMDBResult, error) {
 
 	params := url.Values{}
 	params.Set("api_key", c.apiKey)
-	params.Set("language", "zh-CN")
+	params.Set("language", MetadataLanguage(q.MetadataLanguage))
 	params.Set("page", strconv.Itoa(page))
 
 	var endpoint string
@@ -742,12 +826,17 @@ func (c *TMDBClient) Trending() (movies, tvShows []TMDBResult, err error) {
 
 // TrendingPage returns trending movies and TV shows with pagination.
 func (c *TMDBClient) TrendingPage(page int) (movies, tvShows []TMDBResult, err error) {
+	return c.TrendingPageLang(page, "zh")
+}
+
+// TrendingPageLang is TrendingPage with metadata in the requested UI language.
+func (c *TMDBClient) TrendingPageLang(page int, lang string) (movies, tvShows []TMDBResult, err error) {
 	if c == nil || c.apiKey == "" {
 		return nil, nil, fmt.Errorf("TMDB API key not configured")
 	}
 	params := url.Values{}
 	params.Set("api_key", c.apiKey)
-	params.Set("language", "zh-CN")
+	params.Set("language", MetadataLanguage(lang))
 	params.Set("page", fmt.Sprintf("%d", page))
 
 	// The film and TV lists are separate endpoints and independent requests.

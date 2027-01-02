@@ -118,6 +118,13 @@ type Server struct {
 	updateNotice   string
 	updateNoticeMu sync.Mutex
 
+	// jackettCheckCancel stops the managed-Jackett update poll; nil when the
+	// poll is not running. jackettCheckBase is the server lifetime context new
+	// pollers derive from.
+	jackettCheckMu     sync.Mutex
+	jackettCheckCancel context.CancelFunc
+	jackettCheckBase   context.Context
+
 	// httpClients caches one client per proxy URL so repeated GitHub/update
 	// calls reuse connections instead of building a Transport each time.
 	httpClientsMu sync.Mutex
@@ -253,6 +260,7 @@ type dashboardData struct {
 	JackettInstalled bool
 	AboutVersion     string
 	AutoUpdate       bool
+	JackettAutoCheck bool
 }
 
 type dashStats struct {
@@ -848,6 +856,10 @@ type webSettings struct {
 	// It only changes which controls the settings page offers; the connection
 	// details above are used either way.
 	JackettMode string `json:"jackett_mode"`
+	// JackettAutoCheck enables the periodic update check for the managed
+	// Jackett install. It only checks and notifies; installing an update remains
+	// a manual action on the settings page. External mode ignores it.
+	JackettAutoCheck bool `json:"jackett_auto_check"`
 	// FilterSearchTitle drops aggregated results whose title does not contain
 	// the query. It is a pointer so "never set" is distinguishable from "set to
 	// false": the feature defaults to on, and a plain bool would silently turn
@@ -1708,6 +1720,11 @@ func (s *Server) Start(ctx context.Context) error {
 		go s.autoCheckUpdates()
 	}
 
+	// Managed Jackett update checks are opt-in and ignore external installs.
+	// Applying an update is still a manual action from the settings page.
+	s.startJackettAutoCheck(ctx)
+	defer s.stopJackettAutoCheck()
+
 	useTLS := s.CertFile != "" && s.KeyFile != ""
 	scheme := "http"
 	if useTLS {
@@ -1796,6 +1813,125 @@ func (s *Server) latestReleaseTag() string {
 		return ""
 	}
 	return release.TagName
+}
+
+// Managed-Jackett update polling cadence. The initial delay gives startup and
+// Jackett's own boot sequence time to settle; six hours matches the app update
+// poll and keeps the unauthenticated GitHub API quota essentially untouched.
+const (
+	jackettUpdateCheckInitialDelay = time.Minute
+	jackettUpdateCheckInterval     = 6 * time.Hour
+)
+
+// fetchJackettUpdateStatus is jackett.CheckUpdate behind a variable so the
+// background checker can be tested without contacting GitHub.
+var fetchJackettUpdateStatus = jackett.CheckUpdate
+
+// startJackettAutoCheck binds the managed-Jackett update poll to ctx and starts
+// it when the current settings opt in.
+func (s *Server) startJackettAutoCheck(ctx context.Context) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	s.jackettCheckMu.Lock()
+	s.jackettCheckBase = ctx
+	s.jackettCheckMu.Unlock()
+	s.syncJackettAutoCheck()
+}
+
+// stopJackettAutoCheck cancels the poll and clears its lifecycle state.
+func (s *Server) stopJackettAutoCheck() {
+	s.jackettCheckMu.Lock()
+	defer s.jackettCheckMu.Unlock()
+	if s.jackettCheckCancel != nil {
+		s.jackettCheckCancel()
+		s.jackettCheckCancel = nil
+	}
+}
+
+// syncJackettAutoCheck starts or stops the poll so it matches the saved
+// settings. It runs at startup and after every settings save, so toggling the
+// switch takes effect immediately rather than only after a restart.
+func (s *Server) syncJackettAutoCheck() {
+	ws := s.loadWebSettings()
+	want := ws.JackettAutoCheck && normalizeJackettMode(ws.JackettMode) == JackettModeManaged
+
+	s.jackettCheckMu.Lock()
+	defer s.jackettCheckMu.Unlock()
+	if !want {
+		if s.jackettCheckCancel != nil {
+			s.jackettCheckCancel()
+			s.jackettCheckCancel = nil
+		}
+		return
+	}
+	if s.jackettCheckCancel != nil {
+		return
+	}
+	parent := s.jackettCheckBase
+	if parent == nil {
+		parent = context.Background()
+	}
+	if parent.Err() != nil {
+		return
+	}
+	ctx, cancel := context.WithCancel(parent)
+	s.jackettCheckCancel = cancel
+	go s.autoCheckJackettUpdates(ctx)
+}
+
+// autoCheckJackettUpdates periodically checks the managed Jackett install for
+// a newer release. It never installs one: replacing Jackett stops the running
+// instance and remains a deliberate action on the settings page.
+func (s *Server) autoCheckJackettUpdates(ctx context.Context) {
+	s.autoCheckJackettUpdatesEvery(ctx, jackettUpdateCheckInitialDelay, jackettUpdateCheckInterval)
+}
+
+// autoCheckJackettUpdatesEvery is autoCheckJackettUpdates with explicit delays
+// so tests do not have to wait for the production cadence.
+func (s *Server) autoCheckJackettUpdatesEvery(ctx context.Context, initialDelay, interval time.Duration) {
+	timer := time.NewTimer(initialDelay)
+	defer timer.Stop()
+	var lastSeen string
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+		}
+		lastSeen = s.checkJackettUpdateOnce(ctx, lastSeen)
+		timer.Reset(interval)
+	}
+}
+
+// checkJackettUpdateOnce performs one background check and returns the latest
+// version a notification was sent for. The caller carries that value between
+// ticks so a pending update is reported once, not on every poll.
+func (s *Server) checkJackettUpdateOnce(ctx context.Context, lastSeen string) string {
+	ws := s.loadWebSettings()
+	if !ws.JackettAutoCheck || normalizeJackettMode(ws.JackettMode) != JackettModeManaged {
+		return lastSeen
+	}
+	dir := s.jackettInstallDir()
+	if _, err := os.Stat(filepath.Join(dir, "jackett")); err != nil {
+		return lastSeen
+	}
+
+	st := fetchJackettUpdateStatus(ctx, dir)
+	if ctx.Err() != nil || st.Error != "" || !st.HasUpdate || st.Latest == "" {
+		return lastSeen
+	}
+	if st.Latest == lastSeen {
+		return lastSeen
+	}
+
+	installed := st.Installed
+	if strings.TrimSpace(installed) == "" {
+		installed = "unknown"
+	}
+	log.Printf("[jackett] 发现新版本 %s（当前 %s），请前往设置页手动更新", st.Latest, installed)
+	notify.DispatchEvent(notify.JackettUpdateAvailableEvent(st.Latest, st.Installed), true)
+	return st.Latest
 }
 
 // Subscription scheduling constants.
@@ -3006,12 +3142,20 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 				changes = append(changes, fmt.Sprintf("auto_update=%v", v))
 			}
 		}
+		// Managed Jackett auto update check
+		if has("settings_submitted") {
+			if v := r.FormValue("jackett_auto_check") == "1"; v != ws.JackettAutoCheck {
+				ws.JackettAutoCheck = v
+				changes = append(changes, fmt.Sprintf("jackett_auto_check=%v", v))
+			}
+		}
 
 		if len(changes) > 0 {
 			log.Printf("[settings] updated: %s", strings.Join(changes, ", "))
 		}
 		s.saveWebSettings(ws)
 		s.saveProxyConfig()
+		s.syncJackettAutoCheck()
 
 		// Apply notification log setting
 		notify.SetLogEnabled(ws.NotifyLog)
@@ -3058,6 +3202,7 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 			data.PageSize = 50
 		}
 		data.AutoUpdate = ws.AutoUpdate
+		data.JackettAutoCheck = ws.JackettAutoCheck
 		http.SetCookie(w, &http.Cookie{Name: "r2c_lang", Value: lang, Path: "/", MaxAge: 86400 * 365})
 		dashboardTemplate.Execute(w, data)
 		return
@@ -3114,6 +3259,7 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		data.PageSize = 50
 	}
 	data.AutoUpdate = ws.AutoUpdate
+	data.JackettAutoCheck = ws.JackettAutoCheck
 
 	if lang == "" {
 		lang = "zh"
@@ -3328,7 +3474,8 @@ func (s *Server) handleTMDBSearch(w http.ResponseWriter, r *http.Request) {
 		writeTMDBKeyNeeded(w)
 		return
 	}
-	movies, tvShows, err := tmdbClient.SearchAll(q)
+	lang := s.requestUILang(r)
+	movies, tvShows, err := tmdbClient.SearchAllLang(q, lang)
 	if err != nil {
 		writeTMDBError(w, err)
 		return
@@ -3369,6 +3516,7 @@ func (s *Server) handleTMDBTrending(w http.ResponseWriter, r *http.Request) {
 		writeTMDBKeyNeeded(w)
 		return
 	}
+	uiLang := s.requestUILang(r)
 	page := 1
 	if p, err := strconv.Atoi(r.URL.Query().Get("page")); err == nil && p > 0 {
 		page = p
@@ -3430,7 +3578,8 @@ func (s *Server) handleTMDBTrending(w http.ResponseWriter, r *http.Request) {
 			go func() {
 				defer wg.Done()
 				movies, movieErr = tmdbClient.Discover(media.DiscoverQuery{
-					MediaType: "movie", GenreID: genreID, Sort: sort, Year: year, Language: lang, Page: page,
+					MediaType: "movie", GenreID: genreID, Sort: sort, Year: year, Language: lang,
+					MetadataLanguage: uiLang, Page: page,
 				})
 			}()
 		}
@@ -3439,7 +3588,8 @@ func (s *Server) handleTMDBTrending(w http.ResponseWriter, r *http.Request) {
 			go func() {
 				defer wg.Done()
 				tvShows, tvErr = tmdbClient.Discover(media.DiscoverQuery{
-					MediaType: "tv", GenreID: genreID, Sort: sort, Year: year, Language: lang, Page: page,
+					MediaType: "tv", GenreID: genreID, Sort: sort, Year: year, Language: lang,
+					MetadataLanguage: uiLang, Page: page,
 				})
 			}()
 		}
@@ -3453,7 +3603,7 @@ func (s *Server) handleTMDBTrending(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	} else {
-		if movies, tvShows, err = tmdbClient.TrendingPage(page); err != nil {
+		if movies, tvShows, err = tmdbClient.TrendingPageLang(page, uiLang); err != nil {
 			writeTMDBError(w, err)
 			return
 		}
@@ -3486,6 +3636,7 @@ func genreValidForMedia(mediaType string, id int) bool {
 // without two round trips.
 func (s *Server) handleTMDBGenres(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
+	lang := s.requestUILang(r)
 	convert := func(list []media.TrendingGenre) []map[string]interface{} {
 		out := make([]map[string]interface{}, 0, len(list))
 		for _, g := range list {
@@ -3496,13 +3647,13 @@ func (s *Server) handleTMDBGenres(w http.ResponseWriter, r *http.Request) {
 
 	switch r.URL.Query().Get("type") {
 	case "movie":
-		json.NewEncoder(w).Encode(map[string]interface{}{"genres": convert(media.TrendingGenres("movie"))})
+		json.NewEncoder(w).Encode(map[string]interface{}{"genres": convert(media.TrendingGenresLang(lang, "movie"))})
 	case "tv":
-		json.NewEncoder(w).Encode(map[string]interface{}{"genres": convert(media.TrendingGenres("tv"))})
+		json.NewEncoder(w).Encode(map[string]interface{}{"genres": convert(media.TrendingGenresLang(lang, "tv"))})
 	default:
 		json.NewEncoder(w).Encode(map[string]interface{}{
-			"movie": convert(media.TrendingGenres("movie")),
-			"tv":    convert(media.TrendingGenres("tv")),
+			"movie": convert(media.TrendingGenresLang(lang, "movie")),
+			"tv":    convert(media.TrendingGenresLang(lang, "tv")),
 		})
 	}
 }
@@ -3510,8 +3661,9 @@ func (s *Server) handleTMDBGenres(w http.ResponseWriter, r *http.Request) {
 // handleTMDBLanguages lists the original-language filters.
 func (s *Server) handleTMDBLanguages(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	out := make([]map[string]interface{}, 0, len(media.TrendingLanguages()))
-	for _, l := range media.TrendingLanguages() {
+	languages := media.TrendingLanguagesLang(s.requestUILang(r))
+	out := make([]map[string]interface{}, 0, len(languages))
+	for _, l := range languages {
 		out = append(out, map[string]interface{}{"code": l.Code, "name": l.Name})
 	}
 	json.NewEncoder(w).Encode(map[string]interface{}{"languages": out})
@@ -3535,7 +3687,7 @@ func (s *Server) handleTMDBDetail(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]interface{}{"error": "invalid id"})
 		return
 	}
-	detail, err := tmdbClient.GetDetail(tmdbID, mediaType)
+	detail, err := tmdbClient.GetDetailLang(tmdbID, mediaType, s.requestUILang(r))
 	if err != nil {
 		writeTMDBError(w, err)
 		return
@@ -4286,6 +4438,8 @@ func eventTypeLabel(lang string, t notify.EventType) string {
 		return tr(lang, "event_sub_recovered")
 	case notify.EventUpdateAvailable:
 		return tr(lang, "event_update_available")
+	case notify.EventJackettUpdateAvailable:
+		return tr(lang, "event_jackett_update")
 	case notify.EventServerStarted:
 		return tr(lang, "event_server_started")
 	case notify.EventLog:
@@ -4298,6 +4452,27 @@ func eventTypeLabel(lang string, t notify.EventType) string {
 func requestLang(r *http.Request) string {
 	if c, err := r.Cookie("r2c_lang"); err == nil && c.Value == "en" {
 		return "en"
+	}
+	return "zh"
+}
+
+// requestUILang resolves the same interface language pageData uses for the
+// rendered page: the logged-in agent's setting first, then web-settings.json.
+// AJAX handlers on the discover page need this so TMDB metadata, genres and
+// language chips follow the selected UI language rather than staying Chinese.
+func (s *Server) requestUILang(r *http.Request) string {
+	if s.agent() != nil {
+		if st := s.agent().GetSettings(); st.Lang == "en" || st.Lang == "zh" {
+			return st.Lang
+		}
+	}
+	if ws := s.loadWebSettings(); ws.Lang == "en" || ws.Lang == "zh" {
+		return ws.Lang
+	}
+	if r != nil {
+		if c, err := r.Cookie("r2c_lang"); err == nil && (c.Value == "en" || c.Value == "zh") {
+			return c.Value
+		}
 	}
 	return "zh"
 }
@@ -5529,7 +5704,7 @@ func (s *Server) handleJackettCheckUpdate(w http.ResponseWriter, r *http.Request
 	w.Header().Set("Content-Type", "application/json")
 	dir := s.jackettInstallDir()
 
-	st := jackett.CheckUpdate(r.Context(), dir)
+	st := fetchJackettUpdateStatus(r.Context(), dir)
 	log.Printf("[jackett] update check: installed=%q latest=%q hasUpdate=%v err=%q",
 		st.Installed, st.Latest, st.HasUpdate, st.Error)
 

@@ -25,6 +25,8 @@
 
 按片名搜索电影与剧集，查看详情（简介、评分、类型），一键带着片名跳到聚合搜索找资源。
 
+发现页、侧栏入口、类型与语言筛选及 TMDB 元数据都会跟随界面语言在中文和英文之间切换。
+
 首页有本周热门趋势，分电影与剧集两类，并可按类型筛选：**动画、剧情、喜剧、动作、纪录、科幻、悬疑、爱情**，配合「全部」可回到无筛选视图。番剧归在动画下。
 
 > TMDB 的热门接口本身不支持类型过滤，选定类型后改用其发现接口按流行度排序——对某个类型来说，「热门」就是该类型里最流行的作品。
@@ -57,6 +59,7 @@
 - **运行环境检测**：发行版、glibc / musl、ICU 库、包管理器、root 权限、安装目录可写性、磁盘空间。缺依赖时可一键安装（支持 apt / dnf / yum / apk / pacman / zypper），安装后重新检测，不谎报成功
 - **安装前预检**：环境不满足时不下载 50MB，直接给出原因与可粘贴的安装命令
 - **版本检测与更新**：一键更新，先停止运行中的实例再整体替换，失败不影响现有安装
+- **自动检查更新**：可在设置页开启，每 6 小时检查一次内置 Jackett 是否有新版本并发送通知；只提醒，不自动安装
 - **卸载**：默认保留索引器配置与 API Key，重装可复用
 - **启动时自动拉起**：服务重启会连同 Jackett 一起停止（二者同属一个 systemd 单元），下次启动时若检测到未运行会自动重新拉起，无需手动干预
 
@@ -102,6 +105,7 @@
 | `sub.failed` | 订阅执行失败（同一轮连续失败只推一次） |
 | `sub.recovered` | 订阅从失败中恢复 |
 | `update.available` | 发现新版本 |
+| `jackett.update.available` | 发现内置 Jackett 新版本 |
 | `server.started` | 服务已启动 |
 | `log` | 运行日志（每秒一条，限流） |
 
@@ -291,6 +295,8 @@ Every cloud operation goes through 115's official API. **Linux only.**
 
 Search movies and TV shows, view details (overview, rating, genres), and jump straight into aggregated search.
 
+The discover page, sidebar shortcut, genre/language filters and TMDB metadata all follow the interface language (Chinese or English).
+
 The home page shows this week's trending titles, split into movies and TV, filterable by genre — **Animation, Drama, Comedy, Action, Documentary, Sci-Fi, Mystery, Romance** — with an "All" chip to clear the filter. Anime is filed under Animation.
 
 > TMDB's trending endpoint takes no genre parameter, so a selected genre switches to its discover endpoint sorted by popularity: for a given genre, "trending" means the most popular titles in it.
@@ -323,6 +329,7 @@ Built-in mode provides:
 - **Host environment check**: distro, glibc/musl, ICU libraries, package manager, root privileges, install-dir writability, disk space. Missing dependencies can be installed in one click (apt / dnf / yum / apk / pacman / zypper), and the environment is re-checked afterwards so success is never faked
 - **Pre-flight check**: an unsuitable host is reported before a 50 MB download, with a paste-ready install command
 - **Version check and update**, stopping the running instance first and replacing the tree wholesale — a failed download leaves the working install untouched
+- **Automatic update check** (opt-in): checks built-in Jackett for new releases every 6 hours and notifies subscribed channels; it never installs an update automatically
 - **Uninstall**, keeping indexer configuration and the API key by default
 - **Started again on boot**: a service restart stops Jackett too (both live in the same systemd unit); the next start brings it back automatically if it is not running, with no manual step
 
@@ -358,7 +365,7 @@ Every destination lives in **one list** in Settings; each entry subscribes to ev
 | **Generic webhook** | POSTs the event as JSON, signed with **HMAC-SHA256** when a secret is set |
 | **WeCom bot** | Sends WeChat Work's markdown format |
 
-Subscribable events: `task.submitted`, `task.failed`, `rss.found`, `sub.failed`, `sub.recovered`, `update.available`, `server.started`, `log` (throttled to one per second). `sub.failed` is sent once per failure streak; `sub.recovered` is sent when that subscription succeeds again.
+Subscribable events: `task.submitted`, `task.failed`, `rss.found`, `sub.failed`, `sub.recovered`, `update.available`, `jackett.update.available`, `server.started`, `log` (throttled to one per second). `sub.failed` is sent once per failure streak; `sub.recovered` is sent when that subscription succeeds again.
 
 Request format:
 

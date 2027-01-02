@@ -40,6 +40,9 @@ const (
 	EventServerStarted EventType = "server.started"
 	// EventUpdateAvailable fires when a newer release is published.
 	EventUpdateAvailable EventType = "update.available"
+	// EventJackettUpdateAvailable fires when the managed Jackett install has a
+	// newer release available.
+	EventJackettUpdateAvailable EventType = "jackett.update.available"
 	// EventLog fires for pushed runtime log lines.
 	EventLog EventType = "log"
 	// EventTest is used by the settings page to verify a channel.
@@ -56,6 +59,7 @@ func AllEventTypes() []EventType {
 		EventSubFailed,
 		EventSubRecovered,
 		EventUpdateAvailable,
+		EventJackettUpdateAvailable,
 		EventServerStarted,
 		EventLog,
 	}

@@ -384,6 +384,22 @@ func UpdateAvailableEvent(latest, current string) Event {
 		})
 }
 
+// JackettUpdateAvailableEvent builds the event for a newer managed Jackett
+// release. It uses its own type so consumers can tell it apart from a
+// pan-fetcher release.
+func JackettUpdateAvailableEvent(latest, current string) Event {
+	shownCurrent := strings.TrimSpace(current)
+	if shownCurrent == "" {
+		shownCurrent = "未知"
+	}
+	body := "Jackett 发现新版本 " + latest + "（当前 " + shownCurrent + "），请前往设置页手动更新"
+	return EventFromData(EventJackettUpdateAvailable, "Jackett 有新版本", body,
+		map[string]interface{}{
+			"latest":  latest,
+			"current": current,
+		})
+}
+
 // SetLogEnabled enables or disables log push notifications.
 func SetLogEnabled(enabled bool) {
 	mu.Lock()
